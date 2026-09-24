@@ -1,0 +1,41 @@
+## .NET
+bin/
+obj/
+out/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Ll]og/
+[Ll]ogs/
+TestResults/
+*.nupkg
+*.snupkg
+*.trx
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+coverage*.info
+
+## IDE
+.vs/
+.vscode/
+.idea/
+*.swp
+*.DotSettings.user
+
+## OS
+.DS_Store
+Thumbs.db
+
+## Local
+*.local.json
+.env

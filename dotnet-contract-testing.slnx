@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/dotnet-contract-testing/dotnet-contract-testing.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/dotnet-contract-testing.Tests/dotnet-contract-testing.Tests.csproj" />
+  </Folder>
+</Solution>
