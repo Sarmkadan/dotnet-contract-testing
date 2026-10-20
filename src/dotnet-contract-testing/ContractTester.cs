@@ -47,7 +47,7 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
         throw new NotImplementedException();
 
     /// <inheritdoc />
-    public HttpMessageHandler CreateHandler(IContract contract) => throw new NotImplementedException();
+    public HttpMessageHandler CreateHandler(IContract contract) => new StubHttpMessageHandler(contract, _options);
 
     /// <inheritdoc />
     public string GenerateSource(IContract contract, string @namespace) => throw new NotImplementedException();
