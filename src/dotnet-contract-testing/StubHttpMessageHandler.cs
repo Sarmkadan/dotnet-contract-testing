@@ -52,17 +52,25 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
     /// <param name="request">The outgoing request.</param>
     /// <param name="cancellationToken">Cancellation token (not observed; body buffering does not accept one).</param>
     /// <returns>The stubbed response, or a 404 when no interaction matches and the handler is not strict.</returns>
-    /// <exception cref="InvalidOperationException">No interaction matches and the handler is strict.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">The request has no <see cref="HttpRequestMessage.RequestUri"/>, or no interaction matches and the handler is strict.</exception>
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.RequestUri is null)
+        {
+            throw new InvalidOperationException("Request has no URI");
+        }
+
         lock (_receivedLock)
         {
             _receivedRequests.Add(request);
         }
 
         var method = request.Method.Method;
-        var pathAndQuery = request.RequestUri?.PathAndQuery ?? "/";
-        var absolutePath = request.RequestUri?.AbsolutePath ?? "/";
+        var pathAndQuery = request.RequestUri.PathAndQuery;
+        var absolutePath = request.RequestUri.AbsolutePath;
 
         string? requestBody = null;
         ContractInteraction? interaction = null;
