@@ -168,7 +168,19 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     public HttpMessageHandler CreateHandler(IContract contract) => new StubHttpMessageHandler(contract, Options.StrictStubs);
 
     /// <inheritdoc />
-    public string GenerateSource(IContract contract, string @namespace) => throw new NotImplementedException();
+    /// <remarks>
+    /// The class is named after <paramref name="contract"/>'s provider: non-alphanumeric characters are dropped, the words are PascalCased and <c>Stub</c> is appended.
+    /// Each interaction becomes an <c>if</c> that matches the method and the absolute path; unmatched requests return 404.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="contract"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="namespace"/> is null, empty or white space.</exception>
+    public string GenerateSource(IContract contract, string @namespace)
+    {
+        ArgumentNullException.ThrowIfNull(contract);
+        ArgumentException.ThrowIfNullOrWhiteSpace(@namespace);
+
+        return StubSourceEmitter.Emit(contract, @namespace);
+    }
 
     /// <summary>Serializes the contract to JSON and writes it to <see cref="ContractTestingOptions.ContractsDirectory"/>.</summary>
     /// <param name="contract">Contract to persist.</param>
