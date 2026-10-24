@@ -168,11 +168,17 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     /// The status code is checked first; the body (see <see cref="JsonBodyMatcher"/>) and then each expected header are checked only when it matches.
     /// Header names are case-insensitive and are looked up in both the response and its content headers.
     /// </remarks>
-    public async Task<VerificationResult> VerifyAsync(IContract contract, HttpClient client, CancellationToken cancellationToken = default)
+    /// <exception cref="ArgumentNullException"><paramref name="contract"/> or <paramref name="client"/> is <see langword="null"/>. Thrown synchronously, not through the returned task.</exception>
+    public Task<VerificationResult> VerifyAsync(IContract contract, HttpClient client, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contract);
         ArgumentNullException.ThrowIfNull(client);
 
+        return VerifyCoreAsync(contract, client, cancellationToken);
+    }
+
+    private async Task<VerificationResult> VerifyCoreAsync(IContract contract, HttpClient client, CancellationToken cancellationToken)
+    {
         var failures = new List<VerificationFailure>();
 
         foreach (var interaction in contract.Interactions)
@@ -219,7 +225,14 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     }
 
     /// <inheritdoc />
-    public HttpMessageHandler CreateHandler(IContract contract) => new StubHttpMessageHandler(contract, Options.StrictStubs);
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="contract"/> is <see langword="null"/>.</exception>
+    public HttpMessageHandler CreateHandler(IContract contract)
+    {
+        ArgumentNullException.ThrowIfNull(contract);
+
+        return new StubHttpMessageHandler(contract, Options.StrictStubs);
+    }
 
     /// <inheritdoc />
     /// <remarks>
@@ -227,11 +240,16 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     /// Each interaction becomes an <c>if</c> that matches the method and the absolute path; unmatched requests return 404.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="contract"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="namespace"/> is null, empty or white space.</exception>
+    /// <exception cref="ArgumentException"><paramref name="namespace"/> is null, empty, white space, or not a dotted chain of C# identifiers.</exception>
     public string GenerateSource(IContract contract, string @namespace)
     {
         ArgumentNullException.ThrowIfNull(contract);
         ArgumentException.ThrowIfNullOrWhiteSpace(@namespace);
+
+        if (!IsValidNamespace(@namespace))
+        {
+            throw new ArgumentException($"'{@namespace}' is not a valid namespace.", nameof(@namespace));
+        }
 
         return StubSourceEmitter.Emit(contract, @namespace);
     }
@@ -240,11 +258,16 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     /// <param name="contract">Contract to persist.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The full path of the written file, named <c>{consumer}-{provider}.json</c> in lower case with spaces replaced by <c>-</c>.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="contract"/> is <see langword="null"/>.</exception>
-    public async Task<string> WriteAsync(IContract contract, CancellationToken cancellationToken = default)
+    /// <exception cref="ArgumentNullException"><paramref name="contract"/> is <see langword="null"/>. Thrown synchronously, not through the returned task.</exception>
+    public Task<string> WriteAsync(IContract contract, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contract);
 
+        return WriteCoreAsync(contract, cancellationToken);
+    }
+
+    private async Task<string> WriteCoreAsync(IContract contract, CancellationToken cancellationToken)
+    {
         Directory.CreateDirectory(_options.ContractsDirectory);
 
         var fileName = $"{ToFileNamePart(contract.Consumer)}-{ToFileNamePart(contract.Provider)}.json";
@@ -307,6 +330,12 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
 
         return request;
     }
+
+    private static bool IsValidNamespace(string value) =>
+        value.Split('.').All(segment =>
+            segment.Length > 0 &&
+            (char.IsLetter(segment[0]) || segment[0] == '_') &&
+            segment.All(c => char.IsLetterOrDigit(c) || c == '_'));
 
     private static string ToFileNamePart(string name) => name.ToLowerInvariant().Replace(' ', '-');
 }
