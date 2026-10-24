@@ -10,6 +10,7 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
 
     private string? _providerState;
     private string? _description;
+    private ContractRequest? _request;
 
     /// <summary>Creates a tester for the given consumer/provider pair.</summary>
     /// <param name="consumer">Consumer service name.</param>
@@ -46,7 +47,27 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     }
 
     /// <inheritdoc />
-    public IContractBuilder WithRequest(string method, string path, string? body = null) => throw new NotImplementedException();
+    /// <exception cref="InvalidOperationException">Thrown when <see cref="UponReceiving"/> has not been called for the current interaction.</exception>
+    public IContractBuilder WithRequest(string method, string path, string? body = null)
+    {
+        if (method is null)
+        {
+            throw new ArgumentNullException(nameof(method));
+        }
+
+        if (path is null)
+        {
+            throw new ArgumentNullException(nameof(path));
+        }
+
+        if (_description is null)
+        {
+            throw new InvalidOperationException("WithRequest must be called after UponReceiving to describe the interaction.");
+        }
+
+        _request = new ContractRequest(method.ToUpperInvariant(), path, Headers: null, Body: body);
+        return this;
+    }
 
     /// <inheritdoc />
     public IContractBuilder WillRespondWith(int statusCode, string? body = null) => throw new NotImplementedException();
