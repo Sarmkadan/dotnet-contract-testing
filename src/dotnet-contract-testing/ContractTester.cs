@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace ContractTesting;
 
 /// <summary>
@@ -106,8 +108,48 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     }
 
     /// <inheritdoc />
-    public Task<VerificationResult> VerifyAsync(IContract contract, HttpClient client, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+    /// <remarks>
+    /// Each interaction is sent with its own timeout of <see cref="ContractTestingOptions.VerificationTimeout"/>.
+    /// Transport errors and timeouts are recorded as failures rather than aborting the run; caller cancellation still propagates.
+    /// Only the status code is compared at this stage.
+    /// </remarks>
+    public async Task<VerificationResult> VerifyAsync(IContract contract, HttpClient client, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(contract);
+        ArgumentNullException.ThrowIfNull(client);
+
+        var failures = new List<VerificationFailure>();
+
+        foreach (var interaction in contract.Interactions)
+        {
+            using var request = BuildRequest(interaction.Request);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(_options.VerificationTimeout);
+
+            try
+            {
+                using var response = await client.SendAsync(request, timeoutCts.Token).ConfigureAwait(false);
+
+                var expected = interaction.Response.StatusCode;
+                var actual = (int)response.StatusCode;
+                if (actual != expected)
+                {
+                    failures.Add(new VerificationFailure(interaction, $"expected status {expected} but got {actual}"));
+                }
+            }
+            catch (HttpRequestException ex)
+            {
+                failures.Add(new VerificationFailure(interaction, ex.Message));
+            }
+            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Timeout of the per-interaction linked source, not caller cancellation.
+                failures.Add(new VerificationFailure(interaction, ex.Message));
+            }
+        }
+
+        return new VerificationResult(contract, failures);
+    }
 
     /// <inheritdoc />
     public HttpMessageHandler CreateHandler(IContract contract) => new StubHttpMessageHandler(contract, Options.StrictStubs);
@@ -132,6 +174,26 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
         var json = ContractSerializer.Serialize(contract);
         await File.WriteAllTextAsync(path, json, cancellationToken).ConfigureAwait(false);
         return path;
+    }
+
+    private static HttpRequestMessage BuildRequest(ContractRequest contractRequest)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(contractRequest.Method), new Uri(contractRequest.Path, UriKind.Relative));
+
+        if (contractRequest.Headers is not null)
+        {
+            foreach (var (key, value) in contractRequest.Headers)
+            {
+                request.Headers.TryAddWithoutValidation(key, value);
+            }
+        }
+
+        if (contractRequest.Body is not null)
+        {
+            request.Content = new StringContent(contractRequest.Body, Encoding.UTF8, "application/json");
+        }
+
+        return request;
     }
 
     private static string ToFileNamePart(string name) => name.ToLowerInvariant().Replace(' ', '-');
