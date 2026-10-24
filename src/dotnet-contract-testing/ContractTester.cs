@@ -6,6 +6,10 @@ namespace ContractTesting;
 public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubGenerator
 {
     private readonly ContractTestingOptions _options;
+    private readonly List<ContractInteraction> _interactions = new();
+
+    private string? _providerState;
+    private string? _description;
 
     /// <summary>Creates a tester for the given consumer/provider pair.</summary>
     /// <param name="consumer">Consumer service name.</param>
@@ -28,10 +32,18 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     public ContractTestingOptions Options => _options;
 
     /// <inheritdoc />
-    public IContractBuilder Given(string providerState) => throw new NotImplementedException();
+    public IContractBuilder Given(string providerState)
+    {
+        _providerState = providerState ?? throw new ArgumentNullException(nameof(providerState));
+        return this;
+    }
 
     /// <inheritdoc />
-    public IContractBuilder UponReceiving(string description) => throw new NotImplementedException();
+    public IContractBuilder UponReceiving(string description)
+    {
+        _description = description ?? throw new ArgumentNullException(nameof(description));
+        return this;
+    }
 
     /// <inheritdoc />
     public IContractBuilder WithRequest(string method, string path, string? body = null) => throw new NotImplementedException();
