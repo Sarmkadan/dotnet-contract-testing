@@ -14,8 +14,19 @@ public interface IContractBuilder
     /// <summary>Specifies the HTTP method and path of the request.</summary>
     IContractBuilder WithRequest(string method, string path, string? body = null);
 
+    /// <summary>Adds a header the consumer sends with the current request. Repeating a name replaces its value.</summary>
+    /// <param name="name">Header name; matched case-insensitively.</param>
+    /// <param name="value">Header value.</param>
+    /// <exception cref="InvalidOperationException">Thrown when <see cref="WithRequest"/> has not been called for the current interaction.</exception>
+    IContractBuilder WithHeader(string name, string value);
+
     /// <summary>Specifies the response the consumer expects.</summary>
     IContractBuilder WillRespondWith(int statusCode, string? body = null);
+
+    /// <summary>Adds a header the consumer expects in the next response. Headers are cleared by <see cref="WillRespondWith"/>.</summary>
+    /// <param name="name">Header name; matched case-insensitively.</param>
+    /// <param name="value">Expected header value.</param>
+    IContractBuilder WithResponseHeader(string name, string value);
 
     /// <summary>Materializes the accumulated interactions into an immutable contract.</summary>
     IContract Build();

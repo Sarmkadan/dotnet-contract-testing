@@ -13,6 +13,7 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     private string? _providerState;
     private string? _description;
     private ContractRequest? _request;
+    private readonly Dictionary<string, string> _pendingResponseHeaders = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Creates a tester for the given consumer/provider pair.</summary>
     /// <param name="consumer">Consumer service name.</param>
@@ -73,6 +74,28 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
 
     /// <inheritdoc />
     /// <exception cref="InvalidOperationException">Thrown when <see cref="WithRequest"/> has not been called for the current interaction.</exception>
+    public IContractBuilder WithHeader(string name, string value)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(value);
+
+        if (_request is null)
+        {
+            throw new InvalidOperationException("WithHeader must be called after WithRequest to describe the request.");
+        }
+
+        // Copy rather than mutate: the previous record's dictionary may already be referenced elsewhere.
+        var headers = _request.Headers is null
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string>(_request.Headers, StringComparer.OrdinalIgnoreCase);
+        headers[name] = value;
+
+        _request = _request with { Headers = headers };
+        return this;
+    }
+
+    /// <inheritdoc />
+    /// <exception cref="InvalidOperationException">Thrown when <see cref="WithRequest"/> has not been called for the current interaction.</exception>
     public IContractBuilder WillRespondWith(int statusCode, string? body = null)
     {
         if (_description is null || _request is null)
@@ -80,12 +103,27 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
             throw new InvalidOperationException("WillRespondWith must be called after WithRequest to describe the request.");
         }
 
-        var response = new ContractResponse(statusCode, Headers: null, Body: body);
+        // Empty stays null so the contract JSON carries no empty "headers" object.
+        var headers = _pendingResponseHeaders.Count == 0
+            ? null
+            : new Dictionary<string, string>(_pendingResponseHeaders, StringComparer.OrdinalIgnoreCase);
+        var response = new ContractResponse(statusCode, Headers: headers, Body: body);
         _interactions.Add(new ContractInteraction(_description, _providerState, _request, response));
 
+        _pendingResponseHeaders.Clear();
         _description = null;
         _providerState = null;
         _request = null;
+        return this;
+    }
+
+    /// <inheritdoc />
+    public IContractBuilder WithResponseHeader(string name, string value)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(value);
+
+        _pendingResponseHeaders[name] = value;
         return this;
     }
 

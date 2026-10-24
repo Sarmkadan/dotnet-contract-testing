@@ -85,6 +85,54 @@ public class ContractTesterTests
     }
 
     [Fact]
+    public void WithHeader_BeforeWithRequest_Throws()
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        tester.UponReceiving("GET /orders/42");
+
+        Assert.Throws<InvalidOperationException>(() => tester.WithHeader("Accept", "application/json"));
+    }
+
+    [Fact]
+    public void WithHeader_AddsRequestHeaders_ReplacingCaseInsensitiveDuplicates()
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        tester.UponReceiving("GET /orders/42")
+            .WithRequest("GET", "/orders/42")
+            .WithHeader("Accept", "text/plain")
+            .WithHeader("accept", "application/json")
+            .WithHeader("X-Trace", "abc")
+            .WillRespondWith(200);
+
+        var request = Assert.Single(tester.Build().Interactions).Request;
+
+        Assert.NotNull(request.Headers);
+        Assert.Equal(2, request.Headers.Count);
+        Assert.Equal("application/json", request.Headers["ACCEPT"]);
+        Assert.Equal("abc", request.Headers["x-trace"]);
+    }
+
+    [Fact]
+    public void WithResponseHeader_IsAppliedToNextResponseOnly()
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        tester.UponReceiving("first")
+            .WithRequest("GET", "/a")
+            .WithResponseHeader("X-Trace", "abc")
+            .WillRespondWith(200);
+        tester.UponReceiving("second")
+            .WithRequest("GET", "/b")
+            .WillRespondWith(204);
+
+        var interactions = tester.Build().Interactions;
+
+        var headers = interactions[0].Response.Headers;
+        Assert.NotNull(headers);
+        Assert.Equal("abc", headers["X-TRACE"]);
+        Assert.Null(interactions[1].Response.Headers);
+    }
+
+    [Fact]
     public async Task VerifyAsync_MatchingBodyAndHeaders_Succeeds()
     {
         var expected = SingleInteractionContract(
