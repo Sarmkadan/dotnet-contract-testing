@@ -19,10 +19,17 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     /// <param name="consumer">Consumer service name.</param>
     /// <param name="provider">Provider service name.</param>
     /// <param name="options">Optional configuration; defaults are used when null.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="consumer"/> or <paramref name="provider"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="consumer"/> or <paramref name="provider"/> is empty or white space.</exception>
     public ContractTester(string consumer, string provider, ContractTestingOptions? options = null)
     {
-        Consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
-        Provider = provider ?? throw new ArgumentNullException(nameof(provider));
+        ArgumentNullException.ThrowIfNull(consumer);
+        ArgumentException.ThrowIfNullOrWhiteSpace(consumer);
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
+
+        Consumer = consumer;
+        Provider = provider;
         _options = options ?? new ContractTestingOptions();
     }
 
@@ -36,31 +43,36 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     public ContractTestingOptions Options => _options;
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentException"><paramref name="providerState"/> is null, empty or white space.</exception>
     public IContractBuilder Given(string providerState)
     {
-        _providerState = providerState ?? throw new ArgumentNullException(nameof(providerState));
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerState);
+
+        _providerState = providerState;
         return this;
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentException"><paramref name="description"/> is null, empty or white space.</exception>
     public IContractBuilder UponReceiving(string description)
     {
-        _description = description ?? throw new ArgumentNullException(nameof(description));
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+
+        _description = description;
         return this;
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentException"><paramref name="method"/> or <paramref name="path"/> is null, empty or white space, or <paramref name="path"/> does not start with <c>/</c>.</exception>
     /// <exception cref="InvalidOperationException">Thrown when <see cref="UponReceiving"/> has not been called for the current interaction.</exception>
     public IContractBuilder WithRequest(string method, string path, string? body = null)
     {
-        if (method is null)
-        {
-            throw new ArgumentNullException(nameof(method));
-        }
+        ArgumentException.ThrowIfNullOrWhiteSpace(method);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        if (path is null)
+        if (!path.StartsWith('/'))
         {
-            throw new ArgumentNullException(nameof(path));
+            throw new ArgumentException("Path must start with '/'.", nameof(path));
         }
 
         if (_description is null)
@@ -95,9 +107,13 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="statusCode"/> is outside 100-599.</exception>
     /// <exception cref="InvalidOperationException">Thrown when <see cref="WithRequest"/> has not been called for the current interaction.</exception>
     public IContractBuilder WillRespondWith(int statusCode, string? body = null)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(statusCode, 100);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(statusCode, 599);
+
         if (_description is null || _request is null)
         {
             throw new InvalidOperationException("WillRespondWith must be called after WithRequest to describe the request.");
