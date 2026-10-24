@@ -63,6 +63,173 @@ public static class ContractSerializer
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
+    /// <summary>
+    /// Parses a Pact-v3 JSON document into a <see cref="Contract"/>.
+    /// Request and response bodies that are JSON objects or arrays are kept as their raw JSON text;
+    /// string bodies are returned unchanged and a missing or null body becomes <see langword="null"/>.
+    /// </summary>
+    /// <param name="json">The Pact-v3 JSON document.</param>
+    /// <returns>The contract described by the document.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="json"/> is <see langword="null"/>.</exception>
+    /// <exception cref="JsonException">The document is not valid JSON, or a required field is missing or has the wrong type.</exception>
+    public static IContract Deserialize(string json)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+
+        using var document = ParseDocument(json);
+        var root = RequireObject(document.RootElement, "$");
+
+        var consumer = RequireString(RequireObject(RequireProperty(root, "consumer", "$"), "$.consumer"), "name", "$.consumer");
+        var provider = RequireString(RequireObject(RequireProperty(root, "provider", "$"), "$.provider"), "name", "$.provider");
+
+        var interactionsElement = RequireProperty(root, "interactions", "$");
+        if (interactionsElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException($"Pact JSON property '$.interactions' must be an array but was {interactionsElement.ValueKind}.");
+        }
+
+        var interactions = new List<ContractInteraction>();
+        var index = 0;
+        foreach (var element in interactionsElement.EnumerateArray())
+        {
+            interactions.Add(ReadInteraction(element, $"$.interactions[{index}]"));
+            index++;
+        }
+
+        return new Contract(consumer, provider, interactions.ToArray());
+    }
+
+    private static ContractInteraction ReadInteraction(JsonElement element, string path)
+    {
+        RequireObject(element, path);
+
+        var description = RequireString(element, "description", path);
+        var providerState = ReadOptionalString(element, "providerState", path);
+
+        var requestElement = RequireObject(RequireProperty(element, "request", path), $"{path}.request");
+        var request = new ContractRequest(
+            Method: RequireString(requestElement, "method", $"{path}.request"),
+            Path: RequireString(requestElement, "path", $"{path}.request"),
+            Headers: ReadHeaders(requestElement, $"{path}.request"),
+            Body: ReadBody(requestElement));
+
+        var responseElement = RequireObject(RequireProperty(element, "response", path), $"{path}.response");
+        var response = new ContractResponse(
+            StatusCode: RequireInt(responseElement, "status", $"{path}.response"),
+            Headers: ReadHeaders(responseElement, $"{path}.response"),
+            Body: ReadBody(responseElement));
+
+        return new ContractInteraction(description, providerState, request, response);
+    }
+
+    private static JsonDocument ParseDocument(string json)
+    {
+        try
+        {
+            return JsonDocument.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            throw new JsonException($"Pact JSON is not valid JSON: {ex.Message}", ex);
+        }
+    }
+
+    private static JsonElement RequireObject(JsonElement element, string path)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            throw new JsonException($"Pact JSON property '{path}' must be an object but was {element.ValueKind}.");
+        }
+
+        return element;
+    }
+
+    private static JsonElement RequireProperty(JsonElement parent, string name, string path)
+    {
+        if (!parent.TryGetProperty(name, out var value))
+        {
+            throw new JsonException($"Pact JSON is missing required property '{path}.{name}'.");
+        }
+
+        return value;
+    }
+
+    private static string RequireString(JsonElement parent, string name, string path)
+    {
+        var value = RequireProperty(parent, name, path);
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            throw new JsonException($"Pact JSON property '{path}.{name}' must be a string but was {value.ValueKind}.");
+        }
+
+        return value.GetString()!;
+    }
+
+    private static int RequireInt(JsonElement parent, string name, string path)
+    {
+        var value = RequireProperty(parent, name, path);
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number))
+        {
+            throw new JsonException($"Pact JSON property '{path}.{name}' must be a 32-bit integer.");
+        }
+
+        return number;
+    }
+
+    private static string? ReadOptionalString(JsonElement parent, string name, string path)
+    {
+        if (!parent.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            throw new JsonException($"Pact JSON property '{path}.{name}' must be a string or null but was {value.ValueKind}.");
+        }
+
+        return value.GetString();
+    }
+
+    private static IReadOnlyDictionary<string, string>? ReadHeaders(JsonElement parent, string path)
+    {
+        if (!parent.TryGetProperty("headers", out var headers) || headers.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        RequireObject(headers, $"{path}.headers");
+
+        var result = new Dictionary<string, string>();
+        foreach (var header in headers.EnumerateObject())
+        {
+            result[header.Name] = ReadHeaderValue(header.Value, $"{path}.headers.{header.Name}");
+        }
+
+        return result;
+    }
+
+    // Pact v3 allows a header to carry several values as an array; HTTP joins those with ", ".
+    private static string ReadHeaderValue(JsonElement value, string path) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString()!,
+        JsonValueKind.Array => string.Join(", ", value.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.String
+            ? item.GetString()
+            : throw new JsonException($"Pact JSON property '{path}' must contain only strings."))),
+        _ => throw new JsonException($"Pact JSON property '{path}' must be a string or an array of strings but was {value.ValueKind}."),
+    };
+
+    // Bodies may be JSON objects or arrays in the document; they are stored as their raw JSON text.
+    private static string? ReadBody(JsonElement parent)
+    {
+        if (!parent.TryGetProperty("body", out var body) || body.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return body.ValueKind == JsonValueKind.String ? body.GetString() : body.GetRawText();
+    }
+
     private static void WriteInteraction(Utf8JsonWriter writer, ContractInteraction interaction)
     {
         writer.WriteStartObject();
