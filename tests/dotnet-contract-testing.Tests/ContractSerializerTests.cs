@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ContractTesting;
 
 namespace ContractTesting.Tests;
@@ -117,4 +118,111 @@ public class ContractSerializerTests
     {
         Assert.Throws<ArgumentNullException>(() => ContractSerializer.Deserialize(null!));
     }
+
+    [Fact]
+    public void Serialize_EmitsPactV3Envelope()
+    {
+        var json = ContractSerializer.Serialize(BuildContract());
+
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        Assert.Equal("orders-web", root.GetProperty("consumer").GetProperty("name").GetString());
+        Assert.Equal("orders-api", root.GetProperty("provider").GetProperty("name").GetString());
+        Assert.Equal(2, root.GetProperty("interactions").GetArrayLength());
+        Assert.Equal(
+            "3.0.0",
+            root.GetProperty("metadata").GetProperty("pactSpecification").GetProperty("version").GetString());
+    }
+
+    [Fact]
+    public void Serialize_JsonStringRequestBody_IsEmittedAsObject()
+    {
+        var contract = BuildContract(requestBody: "{\"id\":42}");
+
+        var json = ContractSerializer.Serialize(contract);
+
+        using var document = JsonDocument.Parse(json);
+        var body = document.RootElement
+            .GetProperty("interactions")[0]
+            .GetProperty("request")
+            .GetProperty("body");
+
+        Assert.Equal(JsonValueKind.Object, body.ValueKind);
+        Assert.Equal(42, body.GetProperty("id").GetInt32());
+    }
+
+    [Fact]
+    public void RoundTrip_PreservesConsumerProviderInteractionsAndBodies()
+    {
+        var original = BuildContract();
+
+        var copy = ContractSerializer.Deserialize(ContractSerializer.Serialize(original));
+
+        Assert.Equal(original.Consumer, copy.Consumer);
+        Assert.Equal(original.Provider, copy.Provider);
+        Assert.Equal(original.Interactions.Count, copy.Interactions.Count);
+
+        for (var i = 0; i < original.Interactions.Count; i++)
+        {
+            var expected = original.Interactions[i];
+            var actual = copy.Interactions[i];
+
+            Assert.Equal(expected.Description, actual.Description);
+            Assert.Equal(expected.Request.Method, actual.Request.Method);
+            Assert.Equal(expected.Request.Path, actual.Request.Path);
+            Assert.Equal(expected.Response.StatusCode, actual.Response.StatusCode);
+            Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected.Request.Body!), JsonNode.Parse(actual.Request.Body!)));
+            Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected.Response.Body!), JsonNode.Parse(actual.Response.Body!)));
+        }
+    }
+
+    [Fact]
+    public void RoundTrip_NullProviderStateAndBodies_StayNull()
+    {
+        var original = new FakeContract(
+            "orders-web",
+            "orders-api",
+            [
+                new ContractInteraction(
+                    "DELETE /orders/42 returns no content",
+                    ProviderState: null,
+                    Request: new ContractRequest("DELETE", "/orders/42"),
+                    Response: new ContractResponse(204)),
+            ]);
+
+        var copy = ContractSerializer.Deserialize(ContractSerializer.Serialize(original));
+
+        var interaction = Assert.Single(copy.Interactions);
+        Assert.Null(interaction.ProviderState);
+        Assert.Null(interaction.Request.Body);
+        Assert.Null(interaction.Response.Body);
+    }
+
+    [Fact]
+    public void Deserialize_EmptyObject_ThrowsJsonException()
+    {
+        Assert.Throws<JsonException>(() => ContractSerializer.Deserialize("{}"));
+    }
+
+    private static FakeContract BuildContract(string? requestBody = "{\"id\":42}") => new(
+        "orders-web",
+        "orders-api",
+        [
+            new ContractInteraction(
+                "GET /orders/42 returns the order",
+                "order 42 exists",
+                new ContractRequest("GET", "/orders/42", new Dictionary<string, string> { ["Accept"] = "application/json" }, requestBody),
+                new ContractResponse(200, new Dictionary<string, string> { ["Content-Type"] = "application/json" }, "{\"id\":42,\"items\":[1,2]}")),
+            new ContractInteraction(
+                "POST /orders creates an order",
+                ProviderState: null,
+                Request: new ContractRequest("POST", "/orders", Body: "{\"sku\":\"A-1\",\"qty\":3}"),
+                Response: new ContractResponse(201, Body: "{\"id\":43}")),
+        ]);
+
+    private sealed record FakeContract(
+        string Consumer,
+        string Provider,
+        IReadOnlyList<ContractInteraction> Interactions) : IContract;
 }
