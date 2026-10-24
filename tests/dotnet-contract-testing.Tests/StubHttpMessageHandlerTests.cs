@@ -1,3 +1,4 @@
+using System.Text;
 using ContractTesting;
 
 namespace ContractTesting.Tests;
@@ -86,6 +87,92 @@ public class StubHttpMessageHandlerTests
         var response = await client.PostAsync("/orders/42", new StringContent("{}"));
 
         Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    private static IContract BuildCreateOrderContract(string? requestBody)
+    {
+        return new FakeContract("orders-web", "orders-api", new[]
+        {
+            new ContractInteraction(
+                Description: "POST /orders creates an order",
+                ProviderState: null,
+                Request: new ContractRequest(Method: "POST", Path: "/orders", Body: requestBody),
+                Response: new ContractResponse(StatusCode: 201, Body: "{\"id\":7}"))
+        });
+    }
+
+    [Fact]
+    public async Task JsonBodyMatchesRegardlessOfWhitespace()
+    {
+        var handler = new StubHttpMessageHandler(BuildCreateOrderContract("{\"item\":\"pizza\",\"qty\":2}"), strict: false);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        var response = await client.PostAsync("/orders",
+            new StringContent("{ \"item\" : \"pizza\",\n  \"qty\": 2 }", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(System.Net.HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task DifferentJsonBodyReturns404WhenNotStrict()
+    {
+        var handler = new StubHttpMessageHandler(BuildCreateOrderContract("{\"item\":\"pizza\"}"), strict: false);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        var response = await client.PostAsync("/orders",
+            new StringContent("{\"item\":\"burger\"}", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task DifferentJsonBodyThrowsWhenStrict()
+    {
+        var handler = new StubHttpMessageHandler(BuildCreateOrderContract("{\"item\":\"pizza\"}"), strict: true);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.PostAsync("/orders", new StringContent("{\"item\":\"burger\"}", Encoding.UTF8, "application/json")));
+    }
+
+    [Fact]
+    public async Task NonJsonBodyIsComparedAsTrimmedText()
+    {
+        var handler = new StubHttpMessageHandler(BuildCreateOrderContract("pizza-order"), strict: false);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        var matching = await client.PostAsync("/orders", new StringContent("  pizza-order\n"));
+        var different = await client.PostAsync("/orders", new StringContent("burger-order"));
+
+        Assert.Equal(System.Net.HttpStatusCode.Created, matching.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, different.StatusCode);
+    }
+
+    [Fact]
+    public async Task NullInteractionBodyMatchesAnyBody()
+    {
+        var handler = new StubHttpMessageHandler(BuildCreateOrderContract(requestBody: null), strict: true);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        var withBody = await client.PostAsync("/orders", new StringContent("{\"anything\":true}", Encoding.UTF8, "application/json"));
+        var withoutBody = await client.PostAsync("/orders", new ByteArrayContent(Array.Empty<byte>()));
+
+        Assert.Equal(System.Net.HttpStatusCode.Created, withBody.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Created, withoutBody.StatusCode);
+    }
+
+    [Fact]
+    public async Task ReceivedRequestsRecordsEveryRequestWithReadableBody()
+    {
+        var handler = new StubHttpMessageHandler(BuildCreateOrderContract("{\"item\":\"pizza\"}"), strict: false);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        await client.PostAsync("/orders", new StringContent("{\"item\":\"pizza\"}", Encoding.UTF8, "application/json"));
+        await client.PostAsync("/orders", new StringContent("{\"item\":\"burger\"}", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(2, handler.ReceivedRequests.Count);
+        Assert.Equal("/orders", handler.ReceivedRequests[0].RequestUri!.AbsolutePath);
+        Assert.Equal("{\"item\":\"burger\"}", await handler.ReceivedRequests[1].Content!.ReadAsStringAsync());
     }
 
     private sealed class FakeContract : IContract

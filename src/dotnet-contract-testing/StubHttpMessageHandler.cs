@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace ContractTesting;
 
@@ -11,6 +13,8 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
 {
     private readonly IContract _contract;
     private readonly bool _strict;
+    private readonly object _receivedLock = new();
+    private readonly List<HttpRequestMessage> _receivedRequests = new();
 
     /// <summary>Creates a handler that stubs the given contract.</summary>
     /// <param name="contract">The contract whose interactions are served.</param>
@@ -23,22 +27,67 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
     }
 
     /// <summary>
-    /// Finds the first interaction whose method (case-insensitive) and path match the request, and builds the stubbed response.
+    /// Every request this handler has processed, in the order they were received.
+    /// Includes requests that matched no interaction. The returned list is a snapshot and does not change afterwards.
+    /// </summary>
+    public IReadOnlyList<HttpRequestMessage> ReceivedRequests
+    {
+        get
+        {
+            lock (_receivedLock)
+            {
+                return _receivedRequests.ToArray();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Finds the first interaction whose method (case-insensitive), path and body match the request, and builds the stubbed response.
     /// The path is matched against both the path-and-query and the absolute path of the request URI.
+    /// An interaction with a null <see cref="ContractRequest.Body"/> matches any body; otherwise the request body must equal the
+    /// declared one, compared as JSON (<see cref="JsonNode.DeepEquals(JsonNode?, JsonNode?)"/>) when both parse,
+    /// or as trimmed text otherwise.
+    /// Each request is recorded in <see cref="ReceivedRequests"/> before matching.
     /// </summary>
     /// <param name="request">The outgoing request.</param>
-    /// <param name="cancellationToken">Cancellation token (not observed; the stub answers synchronously).</param>
+    /// <param name="cancellationToken">Cancellation token (not observed; body buffering does not accept one).</param>
     /// <returns>The stubbed response, or a 404 when no interaction matches and the handler is not strict.</returns>
     /// <exception cref="InvalidOperationException">No interaction matches and the handler is strict.</exception>
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        lock (_receivedLock)
+        {
+            _receivedRequests.Add(request);
+        }
+
         var method = request.Method.Method;
         var pathAndQuery = request.RequestUri?.PathAndQuery ?? "/";
         var absolutePath = request.RequestUri?.AbsolutePath ?? "/";
 
-        var interaction = _contract.Interactions.FirstOrDefault(i =>
-            string.Equals(i.Request.Method, method, StringComparison.OrdinalIgnoreCase) &&
-            (i.Request.Path == pathAndQuery || i.Request.Path == absolutePath));
+        string? requestBody = null;
+        ContractInteraction? interaction = null;
+
+        foreach (var candidate in _contract.Interactions)
+        {
+            if (!string.Equals(candidate.Request.Method, method, StringComparison.OrdinalIgnoreCase) ||
+                (candidate.Request.Path != pathAndQuery && candidate.Request.Path != absolutePath))
+            {
+                continue;
+            }
+
+            if (candidate.Request.Body is not null)
+            {
+                requestBody ??= await ReadBodyAsync(request);
+
+                if (!BodiesMatch(candidate.Request.Body, requestBody))
+                {
+                    continue;
+                }
+            }
+
+            interaction = candidate;
+            break;
+        }
 
         if (interaction is null)
         {
@@ -49,7 +98,7 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
                     $"Contract '{_contract.Consumer}' -> '{_contract.Provider}' does not declare this request.");
             }
 
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
         var response = new HttpResponseMessage((HttpStatusCode)interaction.Response.StatusCode);
@@ -67,6 +116,49 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
             }
         }
 
-        return Task.FromResult(response);
+        return response;
+    }
+
+    /// <summary>
+    /// Reads the request body without consuming it, so it can still be read from <see cref="ReceivedRequests"/> later.
+    /// </summary>
+    private static async Task<string> ReadBodyAsync(HttpRequestMessage request)
+    {
+        if (request.Content is null)
+        {
+            return string.Empty;
+        }
+
+        await request.Content.LoadIntoBufferAsync();
+        return await request.Content.ReadAsStringAsync();
+    }
+
+    /// <summary>
+    /// Compares a declared body with an actual one: as JSON when both parse, otherwise as trimmed strings.
+    /// </summary>
+    private static bool BodiesMatch(string expected, string actual)
+    {
+        var expectedJson = TryParseJson(expected);
+        var actualJson = TryParseJson(actual);
+
+        if (expectedJson is not null && actualJson is not null)
+        {
+            return JsonNode.DeepEquals(expectedJson, actualJson);
+        }
+
+        return string.Equals(expected.Trim(), actual.Trim(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Parses text as JSON, returning null when it is not valid JSON.</summary>
+    private static JsonNode? TryParseJson(string text)
+    {
+        try
+        {
+            return JsonNode.Parse(text);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 }
