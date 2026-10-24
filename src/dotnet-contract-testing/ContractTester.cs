@@ -70,7 +70,22 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     }
 
     /// <inheritdoc />
-    public IContractBuilder WillRespondWith(int statusCode, string? body = null) => throw new NotImplementedException();
+    /// <exception cref="InvalidOperationException">Thrown when <see cref="WithRequest"/> has not been called for the current interaction.</exception>
+    public IContractBuilder WillRespondWith(int statusCode, string? body = null)
+    {
+        if (_description is null || _request is null)
+        {
+            throw new InvalidOperationException("WillRespondWith must be called after WithRequest to describe the request.");
+        }
+
+        var response = new ContractResponse(statusCode, Headers: null, Body: body);
+        _interactions.Add(new ContractInteraction(_description, _providerState, _request, response));
+
+        _description = null;
+        _providerState = null;
+        _request = null;
+        return this;
+    }
 
     /// <inheritdoc />
     public IContract Build() => throw new NotImplementedException();
