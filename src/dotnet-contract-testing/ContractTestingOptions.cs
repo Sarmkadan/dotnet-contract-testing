@@ -25,4 +25,46 @@ public sealed class ContractTestingOptions
 
     /// <summary>When true, the stub handler throws on requests not described by the contract; otherwise returns 404.</summary>
     public bool StrictStubs { get; set; } = true;
+
+    /// <summary>
+    /// Checks that the options are internally consistent. All problems are collected and reported together,
+    /// one per line, so a single failure shows every misconfigured property.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Thrown when one or more options are invalid. The message names each offending property.</exception>
+    public void Validate()
+    {
+        var problems = new List<string>();
+
+        if (string.IsNullOrWhiteSpace(ContractsDirectory))
+        {
+            problems.Add($"{nameof(ContractsDirectory)} must not be null or white space.");
+        }
+
+        if (VerificationTimeout <= TimeSpan.Zero)
+        {
+            problems.Add($"{nameof(VerificationTimeout)} must be greater than zero.");
+        }
+
+        if (BrokerUrl is not null &&
+            (!BrokerUrl.IsAbsoluteUri ||
+             (BrokerUrl.Scheme != Uri.UriSchemeHttp && BrokerUrl.Scheme != Uri.UriSchemeHttps)))
+        {
+            problems.Add($"{nameof(BrokerUrl)} must be an absolute http or https URI.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(BrokerToken) && BrokerUrl is null)
+        {
+            problems.Add($"{nameof(BrokerToken)} requires {nameof(BrokerUrl)} to be set.");
+        }
+
+        if (ConsumerVersion is not null && string.IsNullOrWhiteSpace(ConsumerVersion))
+        {
+            problems.Add($"{nameof(ConsumerVersion)} must not be white space when set.");
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, problems));
+        }
+    }
 }

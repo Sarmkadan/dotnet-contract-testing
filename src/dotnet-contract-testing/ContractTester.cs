@@ -21,6 +21,7 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     /// <param name="options">Optional configuration; defaults are used when null.</param>
     /// <exception cref="ArgumentNullException"><paramref name="consumer"/> or <paramref name="provider"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="consumer"/> or <paramref name="provider"/> is empty or white space.</exception>
+    /// <exception cref="InvalidOperationException">The effective options are invalid; see <see cref="ContractTestingOptions.Validate"/>.</exception>
     public ContractTester(string consumer, string provider, ContractTestingOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(consumer);
@@ -31,6 +32,7 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
         Consumer = consumer;
         Provider = provider;
         _options = options ?? new ContractTestingOptions();
+        _options.Validate();
     }
 
     /// <summary>Consumer service name.</summary>
