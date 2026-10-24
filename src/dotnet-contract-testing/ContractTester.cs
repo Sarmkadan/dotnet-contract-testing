@@ -118,6 +118,21 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     /// <summary>Serializes the contract to JSON and writes it to <see cref="ContractTestingOptions.ContractsDirectory"/>.</summary>
     /// <param name="contract">Contract to persist.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public Task<string> WriteAsync(IContract contract, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+    /// <returns>The full path of the written file, named <c>{consumer}-{provider}.json</c> in lower case with spaces replaced by <c>-</c>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="contract"/> is <see langword="null"/>.</exception>
+    public async Task<string> WriteAsync(IContract contract, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(contract);
+
+        Directory.CreateDirectory(_options.ContractsDirectory);
+
+        var fileName = $"{ToFileNamePart(contract.Consumer)}-{ToFileNamePart(contract.Provider)}.json";
+        var path = Path.GetFullPath(Path.Combine(_options.ContractsDirectory, fileName));
+
+        var json = ContractSerializer.Serialize(contract);
+        await File.WriteAllTextAsync(path, json, cancellationToken).ConfigureAwait(false);
+        return path;
+    }
+
+    private static string ToFileNamePart(string name) => name.ToLowerInvariant().Replace(' ', '-');
 }
