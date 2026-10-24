@@ -88,7 +88,22 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     }
 
     /// <inheritdoc />
-    public IContract Build() => throw new NotImplementedException();
+    /// <exception cref="InvalidOperationException">Thrown when no interactions have been recorded, or when an interaction is half-finished (for example <see cref="UponReceiving"/> or <see cref="WithRequest"/> was called without a matching <see cref="WillRespondWith"/>).</exception>
+    public IContract Build()
+    {
+        if (_description is not null || _providerState is not null || _request is not null)
+        {
+            throw new InvalidOperationException("The current interaction is incomplete: call WillRespondWith to finish it before building the contract.");
+        }
+
+        if (_interactions.Count == 0)
+        {
+            throw new InvalidOperationException("A contract needs at least one interaction before it can be built.");
+        }
+
+        // Snapshot the list so later builder calls do not mutate the returned contract.
+        return new Contract(Consumer, Provider, _interactions.ToArray());
+    }
 
     /// <inheritdoc />
     public Task<VerificationResult> VerifyAsync(IContract contract, HttpClient client, CancellationToken cancellationToken = default) =>
