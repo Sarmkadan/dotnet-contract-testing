@@ -84,6 +84,105 @@ public class ContractTesterTests
         Assert.Equal(2, tester.Build().Interactions.Count);
     }
 
+    [Fact]
+    public async Task VerifyAsync_MatchingBodyAndHeaders_Succeeds()
+    {
+        var expected = SingleInteractionContract(
+            body: """{"id":42,"total":10}""",
+            headers: new Dictionary<string, string> { ["X-Trace"] = "abc" });
+        var provider = SingleInteractionContract(
+            body: """{"id":42,"total":10,"currency":"EUR"}""",
+            headers: new Dictionary<string, string> { ["x-trace"] = "abc" });
+
+        var result = await VerifyAgainstProviderAsync(expected, provider);
+
+        Assert.True(result.Success, string.Join("; ", result.Failures.Select(f => f.Reason)));
+    }
+
+    [Fact]
+    public async Task VerifyAsync_BodyMismatch_AddsFailureWithJsonPath()
+    {
+        var expected = SingleInteractionContract(body: """{"id":42,"total":10}""");
+        var provider = SingleInteractionContract(body: """{"id":42,"total":12}""");
+
+        var result = await VerifyAgainstProviderAsync(expected, provider);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Contains("$.total", failure.Reason);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_UnexpectedKeysRejected_WhenAllowUnexpectedKeysIsFalse()
+    {
+        var expected = SingleInteractionContract(body: """{"id":42}""");
+        var provider = SingleInteractionContract(body: """{"id":42,"extra":true}""");
+
+        var result = await VerifyAgainstProviderAsync(expected, provider, new ContractTestingOptions { AllowUnexpectedKeys = false });
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Contains("$.extra", failure.Reason);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_MissingHeader_AddsFailure()
+    {
+        var expected = SingleInteractionContract(headers: new Dictionary<string, string> { ["X-Trace"] = "abc" });
+        var provider = SingleInteractionContract();
+
+        var result = await VerifyAgainstProviderAsync(expected, provider);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal("header 'X-Trace' expected 'abc' but got missing", failure.Reason);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_HeaderValueDiffers_AddsFailure()
+    {
+        var expected = SingleInteractionContract(headers: new Dictionary<string, string> { ["X-Trace"] = "abc" });
+        var provider = SingleInteractionContract(headers: new Dictionary<string, string> { ["X-Trace"] = "xyz" });
+
+        var result = await VerifyAgainstProviderAsync(expected, provider);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal("header 'X-Trace' expected 'abc' but got 'xyz'", failure.Reason);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_StatusMismatch_SkipsBodyAndHeaderChecks()
+    {
+        var expected = SingleInteractionContract(body: """{"id":42}""", headers: new Dictionary<string, string> { ["X-Trace"] = "abc" });
+        var provider = new Contract("p", "c", new[]
+        {
+            new ContractInteraction("d", null, new ContractRequest("GET", "/orders/42"), new ContractResponse(500)),
+        });
+
+        var result = await VerifyAgainstProviderAsync(expected, provider);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal("expected status 200 but got 500", failure.Reason);
+    }
+
+    private static Contract SingleInteractionContract(string? body = null, IReadOnlyDictionary<string, string>? headers = null) =>
+        new("orders-web", "orders-api", new[]
+        {
+            new ContractInteraction(
+                "GET /orders/42 returns the order",
+                null,
+                new ContractRequest("GET", "/orders/42"),
+                new ContractResponse(200, headers, body)),
+        });
+
+    private static async Task<VerificationResult> VerifyAgainstProviderAsync(IContract expected, IContract provider, ContractTestingOptions? options = null)
+    {
+        var tester = new ContractTester("orders-web", "orders-api", options);
+        using var client = new HttpClient(new StubHttpMessageHandler(provider, strict: false))
+        {
+            BaseAddress = new Uri("http://orders-api.test"),
+        };
+
+        return await tester.VerifyAsync(expected, client);
+    }
+
     private sealed class FakeContract : IContract
     {
         public string Consumer => "c";

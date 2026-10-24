@@ -111,7 +111,8 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     /// <remarks>
     /// Each interaction is sent with its own timeout of <see cref="ContractTestingOptions.VerificationTimeout"/>.
     /// Transport errors and timeouts are recorded as failures rather than aborting the run; caller cancellation still propagates.
-    /// Only the status code is compared at this stage.
+    /// The status code is checked first; the body (see <see cref="JsonBodyMatcher"/>) and then each expected header are checked only when it matches.
+    /// Header names are case-insensitive and are looked up in both the response and its content headers.
     /// </remarks>
     public async Task<VerificationResult> VerifyAsync(IContract contract, HttpClient client, CancellationToken cancellationToken = default)
     {
@@ -130,12 +131,24 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
             {
                 using var response = await client.SendAsync(request, timeoutCts.Token).ConfigureAwait(false);
 
-                var expected = interaction.Response.StatusCode;
-                var actual = (int)response.StatusCode;
-                if (actual != expected)
+                var expectedStatus = interaction.Response.StatusCode;
+                var actualStatus = (int)response.StatusCode;
+                if (actualStatus != expectedStatus)
                 {
-                    failures.Add(new VerificationFailure(interaction, $"expected status {expected} but got {actual}"));
+                    failures.Add(new VerificationFailure(interaction, $"expected status {expectedStatus} but got {actualStatus}"));
+                    continue;
                 }
+
+                var actualBody = response.Content is null
+                    ? null
+                    : await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+
+                if (!JsonBodyMatcher.Matches(interaction.Response.Body, actualBody, _options.AllowUnexpectedKeys, out var reason))
+                {
+                    failures.Add(new VerificationFailure(interaction, reason ?? "body does not match"));
+                }
+
+                failures.AddRange(CompareHeaders(interaction, response));
             }
             catch (HttpRequestException ex)
             {
@@ -174,6 +187,39 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
         var json = ContractSerializer.Serialize(contract);
         await File.WriteAllTextAsync(path, json, cancellationToken).ConfigureAwait(false);
         return path;
+    }
+
+    private static IEnumerable<VerificationFailure> CompareHeaders(ContractInteraction interaction, HttpResponseMessage response)
+    {
+        if (interaction.Response.Headers is null)
+        {
+            yield break;
+        }
+
+        foreach (var (name, expected) in interaction.Response.Headers)
+        {
+            if (!TryGetHeaderValue(response, name, out var actual))
+            {
+                yield return new VerificationFailure(interaction, $"header '{name}' expected '{expected}' but got missing");
+            }
+            else if (!string.Equals(expected, actual, StringComparison.Ordinal))
+            {
+                yield return new VerificationFailure(interaction, $"header '{name}' expected '{expected}' but got '{actual}'");
+            }
+        }
+    }
+
+    private static bool TryGetHeaderValue(HttpResponseMessage response, string name, out string? value)
+    {
+        if (response.Headers.TryGetValues(name, out var values) ||
+            (response.Content is not null && response.Content.Headers.TryGetValues(name, out values)))
+        {
+            value = string.Join(", ", values);
+            return true;
+        }
+
+        value = null;
+        return false;
     }
 
     private static HttpRequestMessage BuildRequest(ContractRequest contractRequest)
