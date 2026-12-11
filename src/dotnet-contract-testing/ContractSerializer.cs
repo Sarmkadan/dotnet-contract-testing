@@ -20,8 +20,9 @@ public static class ContractSerializer
 
     /// <summary>
     /// Serializes <paramref name="contract"/> to an indented Pact-v3 JSON document.
-    /// Request and response bodies that are valid JSON are embedded as raw JSON;
-    /// any other body is emitted as a JSON string. Null or empty headers are omitted from the output.
+    /// Request and response bodies that are JSON objects or arrays are embedded as raw JSON;
+    /// any other body, including scalars, JSON string literals and plain text, is emitted as a JSON string.
+    /// Null or empty headers are omitted from the output.
     /// </summary>
     /// <param name="contract">The contract to serialize.</param>
     /// <returns>The contract as a Pact-v3 JSON string.</returns>
@@ -297,8 +298,9 @@ public static class ContractSerializer
             return;
         }
 
+        // Only objects and arrays are embedded as JSON; scalars and string literals would be ambiguous on read-back.
         using var document = TryParseJson(body);
-        if (document is null)
+        if (document is null || !IsObjectOrArray(document.RootElement))
         {
             writer.WriteString("body", body);
             return;
@@ -307,6 +309,9 @@ public static class ContractSerializer
         writer.WritePropertyName("body");
         document.RootElement.WriteTo(writer);
     }
+
+    private static bool IsObjectOrArray(JsonElement element) =>
+        element.ValueKind is JsonValueKind.Object or JsonValueKind.Array;
 
     private static JsonDocument? TryParseJson(string json)
     {

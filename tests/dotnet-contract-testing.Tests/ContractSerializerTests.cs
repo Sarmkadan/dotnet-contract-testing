@@ -153,6 +153,53 @@ public class ContractSerializerTests
     }
 
     [Fact]
+    public void Serialize_ObjectBody_IsStillEmbeddedAsObject()
+    {
+        var json = ContractSerializer.Serialize(BuildContract());
+
+        using var document = JsonDocument.Parse(json);
+        var body = document.RootElement
+            .GetProperty("interactions")[0]
+            .GetProperty("response")
+            .GetProperty("body");
+
+        Assert.Equal(JsonValueKind.Object, body.ValueKind);
+    }
+
+    [Fact]
+    public void RoundTrip_JsonStringLiteralBody_IsPreserved()
+    {
+        const string body = "\"hello\"";
+        var original = BuildContractWithResponseBody(body);
+
+        var copy = ContractSerializer.Deserialize(ContractSerializer.Serialize(original));
+
+        Assert.Equal(body, Assert.Single(copy.Interactions).Response.Body);
+    }
+
+    [Fact]
+    public void RoundTrip_PlainTextBody_IsPreserved()
+    {
+        const string body = "hello world";
+        var original = BuildContractWithResponseBody(body);
+
+        var copy = ContractSerializer.Deserialize(ContractSerializer.Serialize(original));
+
+        Assert.Equal(body, Assert.Single(copy.Interactions).Response.Body);
+    }
+
+    [Fact]
+    public void RoundTrip_NumberBody_IsPreserved()
+    {
+        const string body = "42";
+        var original = BuildContractWithResponseBody(body);
+
+        var copy = ContractSerializer.Deserialize(ContractSerializer.Serialize(original));
+
+        Assert.Equal(body, Assert.Single(copy.Interactions).Response.Body);
+    }
+
+    [Fact]
     public void RoundTrip_PreservesConsumerProviderInteractionsAndBodies()
     {
         var original = BuildContract();
@@ -315,6 +362,17 @@ public class ContractSerializerTests
                 ProviderState: null,
                 Request: new ContractRequest("POST", "/orders", Body: "{\"sku\":\"A-1\",\"qty\":3}"),
                 Response: new ContractResponse(201, Body: "{\"id\":43}")),
+        ]);
+
+    private static FakeContract BuildContractWithResponseBody(string body) => new(
+        "orders-web",
+        "orders-api",
+        [
+            new ContractInteraction(
+                "GET /orders/42 returns the order",
+                ProviderState: null,
+                Request: new ContractRequest("GET", "/orders/42"),
+                Response: new ContractResponse(200, Body: body)),
         ]);
 
     private sealed record FakeContract(
