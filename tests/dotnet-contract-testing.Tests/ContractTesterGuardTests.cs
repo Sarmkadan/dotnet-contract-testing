@@ -79,6 +79,50 @@ public class ContractTesterGuardTests
     }
 
     [Theory]
+    [InlineData("//evil.example/x")]
+    [InlineData("/\\evil")]
+    [InlineData("/orders/42#frag")]
+    [InlineData("/orders/ 42")]
+    [InlineData("/a\tb")]
+    public void WithRequest_UnsafePath_Throws(string path)
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        tester.UponReceiving("GET /orders");
+
+        var ex = Assert.Throws<ArgumentException>(() => tester.WithRequest("GET", path));
+        Assert.Equal("path", ex.ParamName);
+    }
+
+    [Theory]
+    [InlineData("GET /x")]
+    [InlineData("GE T")]
+    [InlineData("GET\n")]
+    public void WithRequest_InvalidMethodToken_Throws(string method)
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        tester.UponReceiving("GET /orders");
+
+        var ex = Assert.Throws<ArgumentException>(() => tester.WithRequest(method, "/orders"));
+        Assert.Equal("method", ex.ParamName);
+    }
+
+    [Theory]
+    [InlineData("PATCH")]
+    [InlineData("PROPFIND")]
+    [InlineData("x-custom")]
+    public void WithRequest_CustomTokenMethod_IsAccepted(string method)
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+
+        var contract = tester.UponReceiving("custom method")
+            .WithRequest(method, "/orders")
+            .WillRespondWith(200)
+            .Build();
+
+        Assert.Equal(method.ToUpperInvariant(), contract.Interactions[0].Request.Method);
+    }
+
+    [Theory]
     [InlineData(99)]
     [InlineData(600)]
     [InlineData(-1)]

@@ -65,16 +65,31 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     }
 
     /// <inheritdoc />
-    /// <exception cref="ArgumentException"><paramref name="method"/> or <paramref name="path"/> is null, empty or white space, or <paramref name="path"/> does not start with <c>/</c>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="method"/> or <paramref name="path"/> is null, empty or white space; <paramref name="method"/> is not an RFC 7230 token; <paramref name="path"/> does not start with <c>/</c>, starts with <c>//</c> or <c>/\</c> (which would be read as an authority), or contains <c>#</c>, white space or control characters.</exception>
     /// <exception cref="InvalidOperationException">Thrown when <see cref="UponReceiving"/> has not been called for the current interaction.</exception>
     public IContractBuilder WithRequest(string method, string path, string? body = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(method);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
+        if (!IsHttpToken(method))
+        {
+            throw new ArgumentException("Method must be an RFC 7230 token (letters, digits and !#$%&'*+-.^_`|~).", nameof(method));
+        }
+
         if (!path.StartsWith('/'))
         {
             throw new ArgumentException("Path must start with '/'.", nameof(path));
+        }
+
+        if (path.StartsWith("//", StringComparison.Ordinal) || path.StartsWith("/\\", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Path must not start with '//' or '/\\' because it would be read as an authority.", nameof(path));
+        }
+
+        if (path.Any(c => c == '#' || char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            throw new ArgumentException("Path must not contain '#', white space or control characters.", nameof(path));
         }
 
         if (_description is null)
@@ -327,6 +342,21 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
 
         value = null;
         return false;
+    }
+
+    private static bool IsHttpToken(string value)
+    {
+        foreach (var c in value)
+        {
+            var isTchar = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                || "!#$%&'*+-.^_`|~".Contains(c);
+            if (!isTchar)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static HttpRequestMessage BuildRequest(ContractRequest contractRequest)
