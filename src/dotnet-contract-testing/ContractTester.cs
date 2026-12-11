@@ -136,10 +136,17 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or white-space.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <see cref="WithRequest"/> has not been called for the current interaction, or when it is called after <see cref="WillRespondWith"/>.</exception>
     public IContractBuilder WithResponseHeader(string name, string value)
     {
-        ArgumentNullException.ThrowIfNull(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(value);
+
+        if (_request is null)
+        {
+            throw new InvalidOperationException("WithResponseHeader must be called after WithRequest and before WillRespondWith.");
+        }
 
         _pendingResponseHeaders[name] = value;
         return this;
@@ -149,7 +156,7 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     /// <exception cref="InvalidOperationException">Thrown when no interactions have been recorded, or when an interaction is half-finished (for example <see cref="UponReceiving"/> or <see cref="WithRequest"/> was called without a matching <see cref="WillRespondWith"/>).</exception>
     public IContract Build()
     {
-        if (_description is not null || _providerState is not null || _request is not null)
+        if (_description is not null || _providerState is not null || _request is not null || _pendingResponseHeaders.Count > 0)
         {
             throw new InvalidOperationException("The current interaction is incomplete: call WillRespondWith to finish it before building the contract.");
         }

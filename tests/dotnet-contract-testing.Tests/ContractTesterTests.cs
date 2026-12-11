@@ -133,6 +133,41 @@ public class ContractTesterTests
     }
 
     [Fact]
+    public void WithResponseHeader_BeforeWithRequest_Throws()
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        tester.UponReceiving("GET /orders/42");
+
+        Assert.Throws<InvalidOperationException>(() => tester.WithResponseHeader("ETag", "x"));
+    }
+
+    [Fact]
+    public void WithResponseHeader_AfterWillRespondWith_ThenBuild_Throws()
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        tester.UponReceiving("GET /orders/42")
+            .WithRequest("GET", "/orders/42")
+            .WillRespondWith(200);
+
+        Assert.Throws<InvalidOperationException>(() => tester.WithResponseHeader("ETag", "x"));
+
+        var interactions = tester.Build().Interactions;
+        Assert.Null(interactions[0].Response.Headers);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void WithResponseHeader_BlankName_Throws(string name)
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        tester.UponReceiving("GET /orders/42")
+            .WithRequest("GET", "/orders/42");
+
+        Assert.Throws<ArgumentException>(() => tester.WithResponseHeader(name, "x"));
+    }
+
+    [Fact]
     public async Task VerifyAsync_MatchingBodyAndHeaders_Succeeds()
     {
         var expected = SingleInteractionContract(
