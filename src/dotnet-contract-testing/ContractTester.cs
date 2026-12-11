@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Text;
 
 namespace ContractTesting;
@@ -337,11 +338,52 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
             {
                 yield return new VerificationFailure(interaction, $"header '{name}' expected '{expected}' but got missing");
             }
-            else if (!string.Equals(expected, actual, StringComparison.Ordinal))
+            else if (!HeaderValueMatches(name, expected, actual))
             {
                 yield return new VerificationFailure(interaction, $"header '{name}' expected '{expected}' but got '{actual}'");
             }
         }
+    }
+
+    private static bool HeaderValueMatches(string name, string expected, string? actual)
+    {
+        if (string.Equals(expected, actual, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (!string.Equals(name, "Content-Type", StringComparison.OrdinalIgnoreCase)
+            || !MediaTypeHeaderValue.TryParse(expected, out var expectedMedia)
+            || !MediaTypeHeaderValue.TryParse(actual, out var actualMedia))
+        {
+            return false;
+        }
+
+        if (!string.Equals(expectedMedia.MediaType, actualMedia.MediaType, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Every parameter declared by the contract must be present on the provider; extra provider parameters are allowed.
+        foreach (var expectedParameter in expectedMedia.Parameters)
+        {
+            var actualParameter = actualMedia.Parameters.FirstOrDefault(p =>
+                string.Equals(p.Name, expectedParameter.Name, StringComparison.OrdinalIgnoreCase));
+            if (actualParameter is null)
+            {
+                return false;
+            }
+
+            var comparison = string.Equals(expectedParameter.Name, "charset", StringComparison.OrdinalIgnoreCase)
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (!string.Equals(expectedParameter.Value, actualParameter.Value, comparison))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool TryGetHeaderValue(HttpResponseMessage response, string name, out string? value)

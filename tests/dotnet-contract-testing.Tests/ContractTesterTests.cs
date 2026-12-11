@@ -231,6 +231,60 @@ public class ContractTesterTests
     }
 
     [Fact]
+    public async Task VerifyAsync_ContentTypeWithCharset_MatchesBareMediaType()
+    {
+        var expected = SingleInteractionContract(headers: new Dictionary<string, string> { ["Content-Type"] = "application/json" });
+
+        var result = await VerifyAgainstContentTypeProviderAsync(expected, "application/json; charset=utf-8");
+
+        Assert.True(result.Success, string.Join("; ", result.Failures.Select(f => f.Reason)));
+    }
+
+    [Fact]
+    public async Task VerifyAsync_ContentTypeCaseDifference_Matches()
+    {
+        var expected = SingleInteractionContract(headers: new Dictionary<string, string> { ["Content-Type"] = "application/json" });
+
+        var result = await VerifyAgainstContentTypeProviderAsync(expected, "Application/JSON");
+
+        Assert.True(result.Success, string.Join("; ", result.Failures.Select(f => f.Reason)));
+    }
+
+    [Fact]
+    public async Task VerifyAsync_ExpectedCharsetDiffers_Fails()
+    {
+        var expected = SingleInteractionContract(headers: new Dictionary<string, string> { ["Content-Type"] = "application/json; charset=utf-16" });
+
+        var result = await VerifyAgainstContentTypeProviderAsync(expected, "application/json; charset=utf-8");
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal("header 'Content-Type' expected 'application/json; charset=utf-16' but got 'application/json; charset=utf-8'", failure.Reason);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_DifferentMediaType_Fails()
+    {
+        var expected = SingleInteractionContract(headers: new Dictionary<string, string> { ["Content-Type"] = "application/json" });
+
+        var result = await VerifyAgainstContentTypeProviderAsync(expected, "text/plain");
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal("header 'Content-Type' expected 'application/json' but got 'text/plain'", failure.Reason);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_OtherHeaderStillOrdinal_Fails()
+    {
+        var expected = SingleInteractionContract(headers: new Dictionary<string, string> { ["ETag"] = "\"a\"" });
+        var provider = SingleInteractionContract(headers: new Dictionary<string, string> { ["ETag"] = "\"A\"" });
+
+        var result = await VerifyAgainstProviderAsync(expected, provider);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal("header 'ETag' expected '\"a\"' but got '\"A\"'", failure.Reason);
+    }
+
+    [Fact]
     public async Task VerifyAsync_StatusMismatch_SkipsBodyAndHeaderChecks()
     {
         var expected = SingleInteractionContract(body: """{"id":42}""", headers: new Dictionary<string, string> { ["X-Trace"] = "abc" });
@@ -243,6 +297,17 @@ public class ContractTesterTests
 
         var failure = Assert.Single(result.Failures);
         Assert.Equal("expected status 200 but got 500", failure.Reason);
+    }
+
+    private static async Task<VerificationResult> VerifyAgainstContentTypeProviderAsync(IContract expected, string providerContentType)
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        using var client = new HttpClient(new ContentTypeOnlyHandler(providerContentType))
+        {
+            BaseAddress = new Uri("http://orders-api.test"),
+        };
+
+        return await tester.VerifyAsync(expected, client);
     }
 
     private static Contract SingleInteractionContract(string? body = null, IReadOnlyDictionary<string, string>? headers = null) =>
@@ -264,6 +329,22 @@ public class ContractTesterTests
         };
 
         return await tester.VerifyAsync(expected, client);
+    }
+
+    // StubHttpMessageHandler puts response headers into HttpResponseHeaders, which drops Content-Type.
+    // Real providers report Content-Type on HttpContent.Headers, so this handler mirrors that.
+    private sealed class ContentTypeOnlyHandler(string contentType) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(Array.Empty<byte>()),
+            };
+            response.Content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+
+            return Task.FromResult(response);
+        }
     }
 
     private sealed class FakeContract : IContract
