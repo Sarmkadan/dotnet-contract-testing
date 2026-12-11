@@ -155,4 +155,56 @@ public class JsonBodyMatcherTests
         Assert.False(matched);
         Assert.NotNull(reason);
     }
+
+    [Fact]
+    public void Matches_LongTextBodies_ReasonIsAbbreviated()
+    {
+        var actual = new string('a', 10000);
+
+        var matched = JsonBodyMatcher.Matches("plain", actual, allowUnexpectedKeys: false, out var reason);
+
+        Assert.False(matched);
+        Assert.NotNull(reason);
+        Assert.True(reason.Length < 300);
+        Assert.Contains("(10000 chars)", reason);
+    }
+
+    [Fact]
+    public void Matches_LongJsonString_ReasonIsAbbreviated()
+    {
+        var longValue = new string('x', 5000);
+
+        var matched = JsonBodyMatcher.Matches("""{"s":"x"}""", $$"""{"s":"{{longValue}}"}""", allowUnexpectedKeys: false, out var reason);
+
+        Assert.False(matched);
+        Assert.NotNull(reason);
+        Assert.True(reason.Length < 300);
+        Assert.Contains("$.s", reason);
+        Assert.Contains("(5002 chars)", reason);
+    }
+
+    [Fact]
+    public void Matches_MultilineText_ReasonIsSingleLine()
+    {
+        var matched = JsonBodyMatcher.Matches("line one\nline two", "line one\r\nline three", allowUnexpectedKeys: false, out var reason);
+
+        Assert.False(matched);
+        Assert.NotNull(reason);
+        Assert.DoesNotContain('\n', reason);
+        Assert.DoesNotContain('\r', reason);
+        Assert.Contains("\\n", reason);
+        Assert.Contains("\\r", reason);
+    }
+
+    [Fact]
+    public void Matches_ShortValues_ReasonUnchanged()
+    {
+        const string expected = """{ "items": [ { "price": 1 }, { "price": 2 }, { "price": 10 } ] }""";
+        const string actual = """{ "items": [ { "price": 1 }, { "price": 2 }, { "price": 12 } ] }""";
+
+        var matched = JsonBodyMatcher.Matches(expected, actual, allowUnexpectedKeys: false, out var reason);
+
+        Assert.False(matched);
+        Assert.Equal("$.items[2].price: expected 10 but got 12", reason);
+    }
 }

@@ -73,8 +73,15 @@ public static class JsonBodyMatcher
             return true;
         }
 
-        reason = $"{RootPath}: expected {expected} but got {actual}";
+        reason = $"{RootPath}: expected {Abbreviate(expected)} but got {Abbreviate(actual)}";
         return false;
+    }
+
+    private static string Abbreviate(string text, int max = 200)
+    {
+        var head = text.Length > max ? text[..max] : text;
+        var escaped = head.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
+        return text.Length > max ? $"{escaped}... ({text.Length} chars)" : escaped;
     }
 
     private static bool Compare(JsonNode? expected, JsonNode? actual, string path, bool allowUnexpectedKeys, out string? reason)
@@ -165,6 +172,6 @@ public static class JsonBodyMatcher
         null => "null",
         JsonObject => "object",
         JsonArray => "array",
-        _ => node.ToJsonString(),
+        _ => Abbreviate(node.ToJsonString()),
     };
 }
