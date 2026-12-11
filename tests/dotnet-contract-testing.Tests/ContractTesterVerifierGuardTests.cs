@@ -26,6 +26,31 @@ public class ContractTesterVerifierGuardTests
     }
 
     [Fact]
+    public void VerifyAsync_ClientWithoutBaseAddress_ThrowsEagerly()
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        using var client = new HttpClient();
+
+        var ex = Assert.Throws<ArgumentException>(() => { _ = tester.VerifyAsync(HealthContract(), client); });
+        Assert.Equal("client", ex.ParamName);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_ClientWithBaseAddress_DoesNotThrowEagerly()
+    {
+        var tester = new ContractTester("orders-web", "orders-api");
+        var contract = HealthContract();
+        using var client = new HttpClient(new StubHttpMessageHandler(contract, strict: false))
+        {
+            BaseAddress = new Uri("http://orders-api.test"),
+        };
+
+        var result = await tester.VerifyAsync(contract, client);
+
+        Assert.True(result.Success);
+    }
+
+    [Fact]
     public void CreateHandler_NullContract_Throws()
     {
         var tester = new ContractTester("orders-web", "orders-api");

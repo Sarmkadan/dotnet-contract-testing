@@ -191,12 +191,20 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     /// Transport errors and timeouts are recorded as failures rather than aborting the run; caller cancellation still propagates.
     /// The status code is checked first; the body (see <see cref="JsonBodyMatcher"/>) and then each expected header are checked only when it matches.
     /// Header names are case-insensitive and are looked up in both the response and its content headers.
+    /// Contract paths are resolved against the root of <see cref="HttpClient.BaseAddress"/>: a leading <c>/</c> replaces any path already in the base address,
+    /// so a base address such as <c>http://host/api</c> does not keep <c>api</c> for a contract path <c>/orders</c>.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="contract"/> or <paramref name="client"/> is <see langword="null"/>. Thrown synchronously, not through the returned task.</exception>
+    /// <exception cref="ArgumentException"><paramref name="client"/> has no <see cref="HttpClient.BaseAddress"/> or it is not absolute. Thrown synchronously, not through the returned task.</exception>
     public Task<VerificationResult> VerifyAsync(IContract contract, HttpClient client, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contract);
         ArgumentNullException.ThrowIfNull(client);
+
+        if (client.BaseAddress is null || !client.BaseAddress.IsAbsoluteUri)
+        {
+            throw new ArgumentException("client.BaseAddress must be set to the provider's absolute base URL.", nameof(client));
+        }
 
         return VerifyCoreAsync(contract, client, cancellationToken);
     }
