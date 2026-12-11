@@ -101,6 +101,81 @@ public class ProviderVerifierTests
         Assert.Same(contract, result.Contract);
     }
 
+    [Fact]
+    public async Task Timeout_DuringBodyRead_IsRecordedAsFailure()
+    {
+        var contract = SingleInteractionContract(body: OrderBody);
+        using var client = new HttpClient(new AsyncProviderHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StallingContent() })))
+        {
+            BaseAddress = new Uri("http://orders-api.test"),
+        };
+        var tester = new ContractTester("orders-web", "orders-api", new ContractTestingOptions { VerificationTimeout = TimeSpan.FromMilliseconds(100) });
+
+        var result = await tester.VerifyAsync(contract, client);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Contains("timed out after 0.1s", failure.Reason);
+    }
+
+    [Fact]
+    public async Task Timeout_DuringSend_ReasonMentionsTimeout()
+    {
+        var contract = SingleInteractionContract(body: OrderBody);
+        using var client = new HttpClient(new AsyncProviderHandler(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return JsonResponse(200, OrderBody);
+        }))
+        {
+            BaseAddress = new Uri("http://orders-api.test"),
+        };
+        var tester = new ContractTester("orders-web", "orders-api", new ContractTestingOptions { VerificationTimeout = TimeSpan.FromMilliseconds(100) });
+
+        var result = await tester.VerifyAsync(contract, client);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Contains("timed out after 0.1s", failure.Reason);
+    }
+
+    [Fact]
+    public async Task HandlerThrowsInvalidOperation_IsRecordedAndNextInteractionStillVerified()
+    {
+        var broken = new ContractInteraction("GET /boom", null, new ContractRequest("GET", "/boom"), new ContractResponse(200));
+        var healthy = new ContractInteraction("GET /health", null, new ContractRequest("GET", "/health"), new ContractResponse(200));
+        var contract = new Contract("orders-web", "orders-api", new[] { broken, healthy });
+        var seen = new List<string>();
+        using var client = new HttpClient(new AsyncProviderHandler((request, _) =>
+        {
+            seen.Add(request.RequestUri!.AbsolutePath);
+            return request.RequestUri!.AbsolutePath == "/boom"
+                ? throw new InvalidOperationException("stub is misconfigured")
+                : Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));
+        }))
+        {
+            BaseAddress = new Uri("http://orders-api.test"),
+        };
+
+        var result = await new ContractTester("orders-web", "orders-api").VerifyAsync(contract, client);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Same(broken, failure.Interaction);
+        Assert.Contains("request failed: stub is misconfigured", failure.Reason);
+        Assert.Equal(new[] { "/boom", "/health" }, seen);
+    }
+
+    [Fact]
+    public async Task CallerCancellation_StillPropagates()
+    {
+        var contract = SingleInteractionContract(body: OrderBody);
+        using var client = CreateClient(_ => JsonResponse(200, OrderBody));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new ContractTester("orders-web", "orders-api").VerifyAsync(contract, client, cts.Token));
+    }
+
     private static Contract SingleInteractionContract(string? body = null) =>
         new("orders-web", "orders-api", new[]
         {
@@ -134,6 +209,38 @@ public class ProviderVerifierTests
         {
             await Task.Yield();
             return _respond(request);
+        }
+    }
+
+    /// <summary>Simulates a provider whose handler can await, so it can stall until the request token fires.</summary>
+    private sealed class AsyncProviderHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _respond;
+
+        public AsyncProviderHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond)
+        {
+            _respond = respond;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            _respond(request, cancellationToken);
+    }
+
+    /// <summary>Response body that never finishes writing until its token is cancelled.</summary>
+    private sealed class StallingContent : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
         }
     }
 }

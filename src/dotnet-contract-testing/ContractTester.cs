@@ -246,10 +246,15 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
             {
                 failures.Add(new VerificationFailure(interaction, ex.Message));
             }
-            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                // Timeout of the per-interaction linked source, not caller cancellation.
-                failures.Add(new VerificationFailure(interaction, ex.Message));
+                // Timeout of the per-interaction linked source, not caller cancellation. Covers both the send and
+                // the body read, and a plain OperationCanceledException thrown by a custom HttpContent.
+                failures.Add(new VerificationFailure(interaction, FormattableString.Invariant($"timed out after {_options.VerificationTimeout.TotalSeconds:0.###}s")));
+            }
+            catch (InvalidOperationException ex)
+            {
+                failures.Add(new VerificationFailure(interaction, $"request failed: {ex.Message}"));
             }
         }
 
