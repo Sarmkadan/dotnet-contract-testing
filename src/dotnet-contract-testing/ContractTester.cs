@@ -259,7 +259,11 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     /// <summary>Serializes the contract to JSON and writes it to <see cref="ContractTestingOptions.ContractsDirectory"/>.</summary>
     /// <param name="contract">Contract to persist.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The full path of the written file, named <c>{consumer}-{provider}.json</c> in lower case with spaces replaced by <c>-</c>.</returns>
+    /// <returns>
+    /// The full path of the written file, named <c>{consumer}-{provider}.json</c>. Each name part is lower-cased and every character
+    /// other than an ASCII letter, digit, <c>-</c>, <c>_</c> or <c>.</c> becomes <c>-</c>; runs of <c>-</c> are collapsed and leading or
+    /// trailing <c>-</c> and <c>.</c> are trimmed. A part that ends up empty is written as <c>unnamed</c>.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="contract"/> is <see langword="null"/>. Thrown synchronously, not through the returned task.</exception>
     public Task<string> WriteAsync(IContract contract, CancellationToken cancellationToken = default)
     {
@@ -273,7 +277,12 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
         Directory.CreateDirectory(_options.ContractsDirectory);
 
         var fileName = $"{ToFileNamePart(contract.Consumer)}-{ToFileNamePart(contract.Provider)}.json";
-        var path = Path.GetFullPath(Path.Combine(_options.ContractsDirectory, fileName));
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_options.ContractsDirectory)) + Path.DirectorySeparatorChar;
+        var path = Path.GetFullPath(Path.Combine(root, fileName));
+        if (!path.StartsWith(root, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Contract file '{path}' would be written outside '{root}'.");
+        }
 
         var json = ContractSerializer.Serialize(contract);
         await File.WriteAllTextAsync(path, json, cancellationToken).ConfigureAwait(false);
@@ -339,5 +348,22 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
             (char.IsLetter(segment[0]) || segment[0] == '_') &&
             segment.All(c => char.IsLetterOrDigit(c) || c == '_'));
 
-    private static string ToFileNamePart(string name) => name.ToLowerInvariant().Replace(' ', '-');
+    private static string ToFileNamePart(string name)
+    {
+        var builder = new StringBuilder(name.Length);
+        foreach (var c in name.ToLowerInvariant())
+        {
+            var allowed = c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_' or '.';
+            var mapped = allowed ? c : '-';
+            if (mapped == '-' && builder.Length > 0 && builder[^1] == '-')
+            {
+                continue;
+            }
+
+            builder.Append(mapped);
+        }
+
+        var part = builder.ToString().Trim('-', '.');
+        return part.Length == 0 ? "unnamed" : part;
+    }
 }

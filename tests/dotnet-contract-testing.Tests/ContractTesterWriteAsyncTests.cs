@@ -86,10 +86,44 @@ public class ContractTesterWriteAsyncTests : IDisposable
             () => tester.WriteAsync(CreateContract(interactionCount: 1), cts.Token));
     }
 
+    [Fact]
+    public async Task WriteAsync_ProviderWithParentSegments_StaysInsideDirectory()
+    {
+        var tester = CreateTester();
+
+        var path = await tester.WriteAsync(CreateContract(interactionCount: 1, provider: "../../escape"));
+
+        Assert.StartsWith(Path.GetFullPath(_directory) + Path.DirectorySeparatorChar, path, StringComparison.Ordinal);
+        Assert.Equal("orders-web-escape.json", Path.GetFileName(path));
+        Assert.True(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task WriteAsync_InvalidFileNameChars_AreReplaced()
+    {
+        var tester = CreateTester();
+
+        var path = await tester.WriteAsync(CreateContract(interactionCount: 1, consumer: "Orders:Web*v2"));
+
+        Assert.Equal("orders-web-v2-orders-api.json", Path.GetFileName(path));
+        Assert.True(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task WriteAsync_NameOfOnlySymbols_UsesFallback()
+    {
+        var tester = CreateTester();
+
+        var path = await tester.WriteAsync(CreateContract(interactionCount: 1, provider: "///"));
+
+        Assert.Equal("orders-web-unnamed.json", Path.GetFileName(path));
+        Assert.True(File.Exists(path));
+    }
+
     private ContractTester CreateTester() =>
         new("orders-web", "orders-api", new ContractTestingOptions { ContractsDirectory = _directory });
 
-    private static Contract CreateContract(int interactionCount)
+    private static Contract CreateContract(int interactionCount, string consumer = "orders-web", string provider = "orders-api")
     {
         var interactions = Enumerable.Range(1, interactionCount)
             .Select(i => new ContractInteraction(
@@ -99,6 +133,6 @@ public class ContractTesterWriteAsyncTests : IDisposable
                 new ContractResponse(200, null, $"{{\"id\":{i}}}")))
             .ToArray();
 
-        return new Contract("orders-web", "orders-api", interactions);
+        return new Contract(consumer, provider, interactions);
     }
 }
