@@ -43,7 +43,8 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
 
     /// <summary>
     /// Finds the first interaction whose method (case-insensitive), path and body match the request, and builds the stubbed response.
-    /// The path is matched against both the path-and-query and the absolute path of the request URI.
+    /// The path is matched against both the path-and-query and the absolute path of the request URI, first as written and then
+    /// percent-decoded on both sides, so a declared path such as "/files/my report.pdf" matches the encoded request.
     /// An interaction with a null <see cref="ContractRequest.Body"/> matches any body; otherwise the request body must equal the
     /// declared one, compared as JSON (<see cref="JsonNode.DeepEquals(JsonNode?, JsonNode?)"/>) when both parse,
     /// or as trimmed text otherwise.
@@ -78,7 +79,7 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
         foreach (var candidate in _contract.Interactions)
         {
             if (!string.Equals(candidate.Request.Method, method, StringComparison.OrdinalIgnoreCase) ||
-                (candidate.Request.Path != pathAndQuery && candidate.Request.Path != absolutePath))
+                !PathMatches(candidate.Request.Path, pathAndQuery, absolutePath))
             {
                 continue;
             }
@@ -120,11 +121,36 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
         {
             foreach (var (key, value) in interaction.Response.Headers)
             {
-                response.Headers.TryAddWithoutValidation(key, value);
+                if (response.Headers.TryAddWithoutValidation(key, value))
+                {
+                    continue;
+                }
+
+                // Content headers (Content-Type, Content-Language, Last-Modified, ...) are rejected by response.Headers.
+                // A declared value replaces any default (e.g. the application/json Content-Type of a text body).
+                response.Content ??= new ByteArrayContent(Array.Empty<byte>());
+                response.Content.Headers.Remove(key);
+                response.Content.Headers.TryAddWithoutValidation(key, value);
             }
         }
 
         return response;
+    }
+
+    /// <summary>
+    /// Matches a declared path against the request's path-and-query or absolute path. Exact comparison is tried first;
+    /// otherwise both sides are percent-decoded and compared ordinally.
+    /// </summary>
+    private static bool PathMatches(string declaredPath, string pathAndQuery, string absolutePath)
+    {
+        if (declaredPath == pathAndQuery || declaredPath == absolutePath)
+        {
+            return true;
+        }
+
+        var declared = Uri.UnescapeDataString(declaredPath);
+        return string.Equals(declared, Uri.UnescapeDataString(pathAndQuery), StringComparison.Ordinal) ||
+               string.Equals(declared, Uri.UnescapeDataString(absolutePath), StringComparison.Ordinal);
     }
 
     /// <summary>

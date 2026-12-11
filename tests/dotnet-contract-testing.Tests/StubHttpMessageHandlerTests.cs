@@ -175,6 +175,84 @@ public class StubHttpMessageHandlerTests
         Assert.Equal("{\"item\":\"burger\"}", await handler.ReceivedRequests[1].Content!.ReadAsStringAsync());
     }
 
+    private static IContract BuildGetContract(string path, IReadOnlyDictionary<string, string>? responseHeaders, string? body)
+    {
+        return new FakeContract("orders-web", "orders-api", new[]
+        {
+            new ContractInteraction(
+                Description: $"GET {path}",
+                ProviderState: null,
+                Request: new ContractRequest(Method: "GET", Path: path),
+                Response: new ContractResponse(StatusCode: 200, Headers: responseHeaders, Body: body))
+        });
+    }
+
+    [Fact]
+    public async Task DeclaredContentTypeHeader_OverridesJsonDefault()
+    {
+        var contract = BuildGetContract("/orders/42",
+            new Dictionary<string, string> { ["Content-Type"] = "application/problem+json" },
+            "{\"title\":\"gone\"}");
+        var handler = new StubHttpMessageHandler(contract, strict: true);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        var response = await client.GetAsync("/orders/42");
+
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType!.MediaType);
+    }
+
+    [Fact]
+    public async Task ContentLanguageHeader_IsReturned()
+    {
+        var contract = BuildGetContract("/orders/42",
+            new Dictionary<string, string> { ["Content-Language"] = "de-DE" },
+            "{\"id\":42}");
+        var handler = new StubHttpMessageHandler(contract, strict: true);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        var response = await client.GetAsync("/orders/42");
+
+        Assert.Contains("de-DE", response.Content.Headers.ContentLanguage);
+    }
+
+    [Fact]
+    public async Task ContentHeaderOnBodylessResponse_IsReturned()
+    {
+        var contract = BuildGetContract("/orders/42",
+            new Dictionary<string, string> { ["Content-Language"] = "de-DE" },
+            body: null);
+        var handler = new StubHttpMessageHandler(contract, strict: true);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        var response = await client.GetAsync("/orders/42");
+
+        Assert.Contains("de-DE", response.Content.Headers.ContentLanguage);
+    }
+
+    [Fact]
+    public async Task PathWithSpace_MatchesEncodedRequest()
+    {
+        var contract = BuildGetContract("/files/my report.pdf", responseHeaders: null, body: "{}");
+        var handler = new StubHttpMessageHandler(contract, strict: true);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        var response = await client.GetAsync("/files/my report.pdf");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PathWithEncodedUnicode_MatchesUnencodedContractPath()
+    {
+        var contract = BuildGetContract("/users/jörg", responseHeaders: null, body: "{}");
+        var handler = new StubHttpMessageHandler(contract, strict: true);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://orders-api") };
+
+        var response = await client.GetAsync("/users/j%C3%B6rg");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+    }
+
     private sealed class FakeContract : IContract
     {
         public FakeContract(string consumer, string provider, IReadOnlyList<ContractInteraction> interactions)
