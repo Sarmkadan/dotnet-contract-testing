@@ -7,6 +7,10 @@ public class StubSourceGeneratorTests
 {
     private const string OrdersBody = "{\"id\":42,\"status\":\"shipped\"}";
 
+    // The ETag value "v1" (quotes included) and the C# literal the emitter must produce for it: "\"v1\"".
+    private const string Etag = "\"v1\"";
+    private const string EscapedEtag = "\"\\\"v1\\\"\"";
+
     private static Contract TwoInteractionContract(string provider = "orders-api")
     {
         return new Contract(
@@ -95,6 +99,66 @@ public class StubSourceGeneratorTests
 
         Assert.Contains("public sealed class MyService2Stub", source, StringComparison.Ordinal);
         Assert.Matches(new Regex(@"class ([A-Za-z_][A-Za-z0-9_]*)Stub\b"), source);
+    }
+
+    [Fact]
+    public void EmitsFullyQualifiedStringComparison()
+    {
+        var source = new ContractTester("orders-web", "orders-api").GenerateSource(TwoInteractionContract(), "Generated.Stubs");
+
+        Assert.Contains("global::System.StringComparison.OrdinalIgnoreCase", source, StringComparison.Ordinal);
+        Assert.DoesNotContain(" StringComparison.", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EmitsResponseHeaders()
+    {
+        var contract = SingleInteractionContract(
+            "/orders/42",
+            new ContractResponse(200, Headers: new Dictionary<string, string> { ["ETag"] = Etag }, Body: OrdersBody));
+
+        var source = new ContractTester("orders-web", "orders-api").GenerateSource(contract, "Generated.Stubs");
+
+        Assert.Contains("\"ETag\"", source, StringComparison.Ordinal);
+        Assert.Contains(EscapedEtag, source, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PathWithQueryComparesPathAndQuery()
+    {
+        var contract = SingleInteractionContract("/orders?status=open", new ContractResponse(200));
+
+        var source = new ContractTester("orders-web", "orders-api").GenerateSource(contract, "Generated.Stubs");
+
+        Assert.Contains("request.RequestUri?.PathAndQuery == \"/orders?status=open\")", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("AbsolutePath", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HeaderValueWithQuotesIsEscaped()
+    {
+        var contract = SingleInteractionContract(
+            "/orders/42",
+            new ContractResponse(200, Headers: new Dictionary<string, string> { ["X-Note"] = "a\"b\\c" }));
+
+        var source = new ContractTester("orders-web", "orders-api").GenerateSource(contract, "Generated.Stubs");
+
+        Assert.Contains("TryAddWithoutValidation(\"X-Note\", \"a\\\"b\\\\c\")", source, StringComparison.Ordinal);
+    }
+
+    private static Contract SingleInteractionContract(string path, ContractResponse response)
+    {
+        return new Contract(
+            "orders-web",
+            "orders-api",
+            new[]
+            {
+                new ContractInteraction(
+                    Description: "GET " + path,
+                    ProviderState: null,
+                    Request: new ContractRequest("GET", path),
+                    Response: response),
+            });
     }
 
     private static int CountOccurrences(string text, string value)

@@ -49,10 +49,11 @@ internal static class StubSourceEmitter
         var method = ToStringLiteral(interaction.Request.Method);
         var path = ToStringLiteral(interaction.Request.Path);
         var status = interaction.Response.StatusCode.ToString(CultureInfo.InvariantCulture);
+        var uriPart = interaction.Request.Path.Contains('?') ? "PathAndQuery" : "AbsolutePath";
 
         sb.Append(Indent).Append(Indent)
-            .Append("if (string.Equals(request.Method.Method, ").Append(method).Append(", StringComparison.OrdinalIgnoreCase)")
-            .Append(" && request.RequestUri?.AbsolutePath == ").Append(path).AppendLine(")");
+            .Append("if (string.Equals(request.Method.Method, ").Append(method).Append(", global::System.StringComparison.OrdinalIgnoreCase)")
+            .Append(" && request.RequestUri?.").Append(uriPart).Append(" == ").Append(path).AppendLine(")");
         sb.Append(Indent).Append(Indent).AppendLine("{");
         sb.Append(Indent).Append(Indent).Append(Indent)
             .Append("var response = new global::System.Net.Http.HttpResponseMessage((global::System.Net.HttpStatusCode)")
@@ -65,9 +66,36 @@ internal static class StubSourceEmitter
                             ", global::System.Text.Encoding.UTF8, \"application/json\");");
         }
 
+        // Headers come after the body: assigning Content later would discard the content headers set here.
+        foreach (var (name, value) in interaction.Response.Headers ?? new Dictionary<string, string>())
+        {
+            AppendHeader(sb, name, value);
+        }
+
         sb.Append(Indent).Append(Indent).Append(Indent)
             .AppendLine("return global::System.Threading.Tasks.Task.FromResult(response);");
         sb.Append(Indent).Append(Indent).AppendLine("}");
+    }
+
+    /// <summary>
+    /// Emits code that adds one response header. Names that <c>response.Headers</c> rejects (content headers) go to
+    /// <c>response.Content.Headers</c>, replacing any default such as the <c>application/json</c> Content-Type.
+    /// </summary>
+    private static void AppendHeader(StringBuilder sb, string name, string value)
+    {
+        var nameLiteral = ToStringLiteral(name);
+        var valueLiteral = ToStringLiteral(value);
+
+        sb.Append(Indent).Append(Indent).Append(Indent)
+            .Append("if (!response.Headers.TryAddWithoutValidation(").Append(nameLiteral).Append(", ").Append(valueLiteral).AppendLine("))");
+        sb.Append(Indent).Append(Indent).Append(Indent).AppendLine("{");
+        sb.Append(Indent).Append(Indent).Append(Indent).Append(Indent)
+            .AppendLine("response.Content ??= new global::System.Net.Http.ByteArrayContent(global::System.Array.Empty<byte>());");
+        sb.Append(Indent).Append(Indent).Append(Indent).Append(Indent)
+            .Append("response.Content.Headers.Remove(").Append(nameLiteral).AppendLine(");");
+        sb.Append(Indent).Append(Indent).Append(Indent).Append(Indent)
+            .Append("response.Content.Headers.TryAddWithoutValidation(").Append(nameLiteral).Append(", ").Append(valueLiteral).AppendLine(");");
+        sb.Append(Indent).Append(Indent).Append(Indent).AppendLine("}");
     }
 
     /// <summary>

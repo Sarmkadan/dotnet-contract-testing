@@ -246,7 +246,7 @@ public sealed class OrdersApiStub : global::System.Net.Http.HttpMessageHandler
         global::System.Net.Http.HttpRequestMessage request,
         global::System.Threading.CancellationToken cancellationToken)
     {
-        if (string.Equals(request.Method.Method, "GET", StringComparison.OrdinalIgnoreCase) && request.RequestUri?.AbsolutePath == "/orders/42")
+        if (string.Equals(request.Method.Method, "GET", global::System.StringComparison.OrdinalIgnoreCase) && request.RequestUri?.AbsolutePath == "/orders/42")
         {
             var response = new global::System.Net.Http.HttpResponseMessage((global::System.Net.HttpStatusCode)200);
             response.Content = new global::System.Net.Http.StringContent("""
@@ -261,9 +261,13 @@ public sealed class OrdersApiStub : global::System.Net.Http.HttpMessageHandler
 
 Notes on the generated code:
 
-- The emitted file uses `StringComparison` without a qualifier, so the test project needs `System` in
-  scope. The library and test templates enable implicit usings; otherwise add `using System;` to the test project.
-- The stub matches on method and absolute path only. It does not check request bodies or headers, and
+- The emitted file is self-contained: it uses fully qualified names (`global::System...`), so it compiles
+  without implicit usings or `using` directives.
+- Declared response headers are emitted. Headers that `HttpResponseMessage.Headers` rejects (content headers such as
+  `Content-Type`) are set on `Content.Headers` and replace the default, as in `CreateHandler`.
+- A declared path that contains `?` is matched against the request's path and query; other paths are matched
+  against the absolute path only, so the query string is ignored.
+- The stub matches on method and path only. It does not check request headers or bodies, and
   it does not honour `StrictStubs`: undeclared requests always return 404. Use `CreateHandler` when you need
   body matching or strict mode.
 

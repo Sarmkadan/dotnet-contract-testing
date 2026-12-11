@@ -48,7 +48,7 @@ public class GenerateSourceTests
 
         var source = new ContractTester("orders-web", "orders-api").GenerateSource(contract, "Stubs");
 
-        Assert.Contains("if (string.Equals(request.Method.Method, \"get\", StringComparison.OrdinalIgnoreCase)", source);
+        Assert.Contains("if (string.Equals(request.Method.Method, \"get\", global::System.StringComparison.OrdinalIgnoreCase)", source);
         Assert.Contains("&& request.RequestUri?.AbsolutePath == \"/orders/42\")", source);
         Assert.Contains("new global::System.Net.Http.HttpResponseMessage((global::System.Net.HttpStatusCode)200);", source);
         Assert.Contains("response.Content = new global::System.Net.Http.StringContent(\"\"\"\n{\"id\":42}\n\"\"\", global::System.Text.Encoding.UTF8, \"application/json\");", source);
