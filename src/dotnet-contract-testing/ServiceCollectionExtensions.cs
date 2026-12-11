@@ -10,8 +10,14 @@ namespace ContractTesting;
 public static class ServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers <see cref="ContractTestingOptions"/> and a singleton <see cref="ContractTester"/> that is also
-    /// exposed as <see cref="IContractBuilder"/>, <see cref="IContractVerifier"/> and <see cref="IStubGenerator"/>.
+    /// Registers <see cref="ContractTestingOptions"/> and the contract testing services.
+    /// <list type="bullet">
+    /// <item><see cref="IContractBuilder"/> is transient: every resolution creates a new <see cref="ContractTester"/>
+    /// with its own interactions, so separate consumers or tests never share a contract being built.</item>
+    /// <item><see cref="ContractTester"/>, <see cref="IContractVerifier"/> and <see cref="IStubGenerator"/> are singletons
+    /// that resolve to one shared instance. Verification and stub generation keep no per-contract state.</item>
+    /// </list>
+    /// Invalid options fail with an <see cref="OptionsValidationException"/> whose message names each invalid property.
     /// </summary>
     /// <param name="services">Service collection to add the registrations to.</param>
     /// <param name="consumer">Consumer service name.</param>
@@ -30,23 +36,14 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(provider);
 
         services.AddOptions<ContractTestingOptions>()
-            .Configure(configure ?? (_ => { }))
-            .Validate(o =>
-            {
-                try
-                {
-                    o.Validate();
-                    return true;
-                }
-                catch (InvalidOperationException)
-                {
-                    return false;
-                }
-            }, "ContractTestingOptions are invalid");
+            .Configure(configure ?? (_ => { }));
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IValidateOptions<ContractTestingOptions>, ContractTestingOptionsValidator>());
 
         services.TryAddSingleton(sp =>
             new ContractTester(consumer, provider, sp.GetRequiredService<IOptions<ContractTestingOptions>>().Value));
-        services.TryAddSingleton<IContractBuilder>(sp => sp.GetRequiredService<ContractTester>());
+        services.TryAddTransient<IContractBuilder>(sp =>
+            new ContractTester(consumer, provider, sp.GetRequiredService<IOptions<ContractTestingOptions>>().Value));
         services.TryAddSingleton<IContractVerifier>(sp => sp.GetRequiredService<ContractTester>());
         services.TryAddSingleton<IStubGenerator>(sp => sp.GetRequiredService<ContractTester>());
 

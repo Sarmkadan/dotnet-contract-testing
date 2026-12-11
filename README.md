@@ -330,6 +330,22 @@ Console.WriteLine($"Published to {published}");
 Publishing is separate from `WriteAsync`: the file is written only when you call `WriteAsync`, and the
 broker is contacted only when you call `PublishAsync`.
 
+### Dependency injection
+
+`AddContractTesting` registers the services with these lifetimes:
+
+- `IContractBuilder` is **transient**. Each resolution creates a new `ContractTester`, so interactions added in one
+  test never leak into another contract built from the same container.
+- `ContractTester`, `IContractVerifier` and `IStubGenerator` are **singletons** sharing one instance. Verification and
+  stub generation keep no per-contract state.
+
+```csharp
+services.AddContractTesting("orders-web", "orders-api", o => o.StrictStubs = false);
+```
+
+Invalid options throw an `OptionsValidationException` on first resolution. Its message lists each invalid property,
+for example `VerificationTimeout must be greater than zero.`
+
 ## Installation
 
 ```bash

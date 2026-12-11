@@ -20,7 +20,7 @@ public class ServiceCollectionExtensionsTests
     }
 
     [Fact]
-    public void AllThreeInterfaces_ResolveToSameInstanceAsContractTester()
+    public void VerifierAndStubGenerator_ResolveToSameInstanceAsContractTester()
     {
         using var provider = new ServiceCollection()
             .AddContractTesting("orders-ui", "orders-api")
@@ -28,9 +28,50 @@ public class ServiceCollectionExtensionsTests
 
         var tester = provider.GetRequiredService<ContractTester>();
 
-        Assert.Same(tester, provider.GetRequiredService<IContractBuilder>());
         Assert.Same(tester, provider.GetRequiredService<IContractVerifier>());
         Assert.Same(tester, provider.GetRequiredService<IStubGenerator>());
+    }
+
+    [Fact]
+    public void ContractBuilder_IsTransient()
+    {
+        using var provider = new ServiceCollection()
+            .AddContractTesting("orders-ui", "orders-api")
+            .BuildServiceProvider();
+
+        var first = provider.GetRequiredService<IContractBuilder>();
+        var second = provider.GetRequiredService<IContractBuilder>();
+
+        Assert.NotSame(first, second);
+    }
+
+    [Fact]
+    public void ContractBuilder_DoesNotShareInteractions()
+    {
+        using var provider = new ServiceCollection()
+            .AddContractTesting("orders-ui", "orders-api")
+            .BuildServiceProvider();
+
+        var first = provider.GetRequiredService<IContractBuilder>();
+        var second = provider.GetRequiredService<IContractBuilder>();
+
+        first.UponReceiving("GET /orders/42 returns the order")
+            .WithRequest("GET", "/orders/42")
+            .WillRespondWith(200);
+        first.Build();
+
+        var ex = Assert.Throws<InvalidOperationException>(() => second.Build());
+        Assert.Contains("at least one interaction", ex.Message);
+    }
+
+    [Fact]
+    public void Verifier_IsStillSingleton()
+    {
+        using var provider = new ServiceCollection()
+            .AddContractTesting("orders-ui", "orders-api")
+            .BuildServiceProvider();
+
+        Assert.Same(provider.GetRequiredService<IContractVerifier>(), provider.GetRequiredService<IContractVerifier>());
     }
 
     [Fact]
@@ -63,5 +104,17 @@ public class ServiceCollectionExtensionsTests
             .BuildServiceProvider();
 
         Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<ContractTester>());
+    }
+
+    [Fact]
+    public void InvalidOptions_ExceptionNamesProperty()
+    {
+        using var provider = new ServiceCollection()
+            .AddContractTesting("orders-ui", "orders-api", o => o.VerificationTimeout = TimeSpan.Zero)
+            .BuildServiceProvider();
+
+        var ex = Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<ContractTester>());
+
+        Assert.Contains("VerificationTimeout", ex.Message);
     }
 }
