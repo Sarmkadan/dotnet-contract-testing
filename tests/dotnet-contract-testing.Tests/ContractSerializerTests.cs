@@ -200,6 +200,102 @@ public class ContractSerializerTests
     }
 
     [Fact]
+    public void Serialize_NullHeaders_OmitsHeadersProperty()
+    {
+        var contract = new FakeContract(
+            "orders-web",
+            "orders-api",
+            [
+                new ContractInteraction(
+                    "DELETE /orders/42 returns no content",
+                    ProviderState: null,
+                    Request: new ContractRequest("DELETE", "/orders/42"),
+                    Response: new ContractResponse(204)),
+            ]);
+
+        var json = ContractSerializer.Serialize(contract);
+
+        Assert.DoesNotContain("\"headers\"", json);
+    }
+
+    [Fact]
+    public void RoundTrip_NullHeaders_StayNull()
+    {
+        var original = new FakeContract(
+            "orders-web",
+            "orders-api",
+            [
+                new ContractInteraction(
+                    "DELETE /orders/42 returns no content",
+                    ProviderState: null,
+                    Request: new ContractRequest("DELETE", "/orders/42"),
+                    Response: new ContractResponse(204)),
+            ]);
+
+        var copy = ContractSerializer.Deserialize(ContractSerializer.Serialize(original));
+
+        var interaction = Assert.Single(copy.Interactions);
+        Assert.Null(interaction.Request.Headers);
+        Assert.Null(interaction.Response.Headers);
+    }
+
+    [Fact]
+    public void Deserialize_EmptyHeadersObject_IsNull()
+    {
+        const string json = """
+            {
+              "consumer": { "name": "c" },
+              "provider": { "name": "p" },
+              "interactions": [
+                {
+                  "description": "d",
+                  "request": { "method": "GET", "path": "/", "headers": {} },
+                  "response": { "status": 200, "headers": {} }
+                }
+              ]
+            }
+            """;
+
+        var interaction = Assert.Single(ContractSerializer.Deserialize(json).Interactions);
+
+        Assert.Null(interaction.Request.Headers);
+        Assert.Null(interaction.Response.Headers);
+    }
+
+    [Fact]
+    public void Deserialize_Headers_AreCaseInsensitive()
+    {
+        var contract = ContractSerializer.Deserialize(PactJson);
+
+        var headers = contract.Interactions[0].Response.Headers!;
+
+        Assert.Equal("application/json", headers["content-type"]);
+        Assert.True(headers.ContainsKey("CONTENT-TYPE"));
+    }
+
+    [Fact]
+    public void Deserialize_HeaderNamesDifferingOnlyInCase_ThrowsJsonException()
+    {
+        const string json = """
+            {
+              "consumer": { "name": "c" },
+              "provider": { "name": "p" },
+              "interactions": [
+                {
+                  "description": "d",
+                  "request": { "method": "GET", "path": "/", "headers": { "A": "1", "a": "2" } },
+                  "response": { "status": 200 }
+                }
+              ]
+            }
+            """;
+
+        var ex = Assert.Throws<JsonException>(() => ContractSerializer.Deserialize(json));
+
+        Assert.Contains("$.interactions[0].request.headers.a", ex.Message);
+    }
+
+    [Fact]
     public void Deserialize_EmptyObject_ThrowsJsonException()
     {
         Assert.Throws<JsonException>(() => ContractSerializer.Deserialize("{}"));

@@ -21,7 +21,7 @@ public static class ContractSerializer
     /// <summary>
     /// Serializes <paramref name="contract"/> to an indented Pact-v3 JSON document.
     /// Request and response bodies that are valid JSON are embedded as raw JSON;
-    /// any other body is emitted as a JSON string.
+    /// any other body is emitted as a JSON string. Null or empty headers are omitted from the output.
     /// </summary>
     /// <param name="contract">The contract to serialize.</param>
     /// <returns>The contract as a Pact-v3 JSON string.</returns>
@@ -67,11 +67,12 @@ public static class ContractSerializer
     /// Parses a Pact-v3 JSON document into a <see cref="Contract"/>.
     /// Request and response bodies that are JSON objects or arrays are kept as their raw JSON text;
     /// string bodies are returned unchanged and a missing or null body becomes <see langword="null"/>.
+    /// A missing, null or empty headers object becomes <see langword="null"/>; header names are matched case-insensitively.
     /// </summary>
     /// <param name="json">The Pact-v3 JSON document.</param>
     /// <returns>The contract described by the document.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="json"/> is <see langword="null"/>.</exception>
-    /// <exception cref="JsonException">The document is not valid JSON, or a required field is missing or has the wrong type.</exception>
+    /// <exception cref="JsonException">The document is not valid JSON, a required field is missing or has the wrong type, or two header names differ only in case.</exception>
     public static IContract Deserialize(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
@@ -200,9 +201,21 @@ public static class ContractSerializer
 
         RequireObject(headers, $"{path}.headers");
 
-        var result = new Dictionary<string, string>();
+        // An empty object is treated like a missing one so that Serialize(null headers) round-trips to null.
+        if (!headers.EnumerateObject().Any())
+        {
+            return null;
+        }
+
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var header in headers.EnumerateObject())
         {
+            if (result.ContainsKey(header.Name))
+            {
+                throw new JsonException(
+                    $"Pact JSON property '{path}.headers.{header.Name}' duplicates a header name that differs only in case.");
+            }
+
             result[header.Name] = ReadHeaderValue(header.Value, $"{path}.headers.{header.Name}");
         }
 
@@ -262,13 +275,15 @@ public static class ContractSerializer
 
     private static void WriteHeaders(Utf8JsonWriter writer, IReadOnlyDictionary<string, string>? headers)
     {
-        writer.WriteStartObject("headers");
-        if (headers is not null)
+        if (headers is null || headers.Count == 0)
         {
-            foreach (var (name, value) in headers)
-            {
-                writer.WriteString(name, value);
-            }
+            return;
+        }
+
+        writer.WriteStartObject("headers");
+        foreach (var (name, value) in headers)
+        {
+            writer.WriteString(name, value);
         }
 
         writer.WriteEndObject();
