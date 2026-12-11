@@ -376,20 +376,63 @@ public sealed class ContractTester : IContractBuilder, IContractVerifier, IStubG
     {
         var request = new HttpRequestMessage(new HttpMethod(contractRequest.Method), new Uri(contractRequest.Path, UriKind.Relative));
 
+        string? contentType = null;
         if (contractRequest.Headers is not null)
         {
             foreach (var (key, value) in contractRequest.Headers)
             {
-                request.Headers.TryAddWithoutValidation(key, value);
+                if (string.Equals(key, "Content-Type", StringComparison.OrdinalIgnoreCase))
+                {
+                    contentType ??= value;
+                }
             }
         }
 
         if (contractRequest.Body is not null)
         {
-            request.Content = new StringContent(contractRequest.Body, Encoding.UTF8, "application/json");
+            request.Content = CreateContent(contractRequest.Body, contentType);
+        }
+
+        if (contractRequest.Headers is not null)
+        {
+            foreach (var (key, value) in contractRequest.Headers)
+            {
+                if (string.Equals(key, "Content-Type", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                // Content headers (Content-Language, Content-Encoding, ...) are rejected by request.Headers and must go to Content.Headers.
+                if (!request.Headers.TryAddWithoutValidation(key, value) && request.Content is not null)
+                {
+                    request.Content.Headers.TryAddWithoutValidation(key, value);
+                }
+            }
         }
 
         return request;
+    }
+
+    private static StringContent CreateContent(string body, string? contentType)
+    {
+        var content = new StringContent(body, Encoding.UTF8, "application/json");
+        if (contentType is null)
+        {
+            return content;
+        }
+
+        // The StringContent constructor appends charset=utf-8 to the media type; replace the default with the declared value as written.
+        content.Headers.ContentType = null;
+        if (System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(contentType, out var mediaType))
+        {
+            content.Headers.ContentType = mediaType;
+        }
+        else
+        {
+            content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+        }
+
+        return content;
     }
 
     private static bool IsValidNamespace(string value) =>

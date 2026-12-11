@@ -176,6 +176,84 @@ public class ProviderVerifierTests
             new ContractTester("orders-web", "orders-api").VerifyAsync(contract, client, cts.Token));
     }
 
+    [Fact]
+    public async Task VerifyAsync_DeclaredContentType_IsSentToProvider()
+    {
+        string? mediaType = null;
+        using var client = CreateClient(request =>
+        {
+            mediaType = request.Content?.Headers.ContentType?.MediaType;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        });
+        var contract = PostContract("<order/>", new Dictionary<string, string> { ["Content-Type"] = "application/xml" });
+
+        var result = await new ContractTester("orders-web", "orders-api").VerifyAsync(contract, client);
+
+        Assert.True(result.Success);
+        Assert.Equal("application/xml", mediaType);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_NoDeclaredContentType_DefaultsToJson()
+    {
+        string? mediaType = null;
+        using var client = CreateClient(request =>
+        {
+            mediaType = request.Content?.Headers.ContentType?.MediaType;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        });
+        var contract = PostContract("""{"id":42}""", headers: null);
+
+        var result = await new ContractTester("orders-web", "orders-api").VerifyAsync(contract, client);
+
+        Assert.True(result.Success);
+        Assert.Equal("application/json", mediaType);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_ContentLanguageHeader_IsSent()
+    {
+        IEnumerable<string>? languages = null;
+        using var client = CreateClient(request =>
+        {
+            languages = request.Content?.Headers.ContentLanguage.ToArray();
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        });
+        var contract = PostContract("""{"id":42}""", new Dictionary<string, string> { ["Content-Language"] = "en-US" });
+
+        var result = await new ContractTester("orders-web", "orders-api").VerifyAsync(contract, client);
+
+        Assert.True(result.Success);
+        Assert.Equal(new[] { "en-US" }, languages);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_AuthorizationHeader_StillSent()
+    {
+        string? authorization = null;
+        using var client = CreateClient(request =>
+        {
+            authorization = request.Headers.Authorization?.ToString();
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        });
+        var contract = PostContract("""{"id":42}""", new Dictionary<string, string> { ["Authorization"] = "Bearer test-token" });
+
+        var result = await new ContractTester("orders-web", "orders-api").VerifyAsync(contract, client);
+
+        Assert.True(result.Success);
+        Assert.Equal("Bearer test-token", authorization);
+    }
+
+    private static Contract PostContract(string body, IReadOnlyDictionary<string, string>? headers) =>
+        new("orders-web", "orders-api", new[]
+        {
+            new ContractInteraction(
+                "POST /orders creates the order",
+                null,
+                new ContractRequest("POST", "/orders", headers, body),
+                new ContractResponse(200)),
+        });
+
     private static Contract SingleInteractionContract(string? body = null) =>
         new("orders-web", "orders-api", new[]
         {
